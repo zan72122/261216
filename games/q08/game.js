@@ -70,6 +70,7 @@
   // ------------------------------------------------------------
   const SND = {
     ac: null, master: null, noiseBuf: null, stirG: null, fireG: null,
+    mBuf: null, mSceneOn: false, mSceneSrc: null, mBgmLast: -1,
     unlock() {
       try {
         if (!this.ac) {
@@ -87,6 +88,7 @@
           for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
           this.stirG = this.loopNoise('bandpass', 1300, 1.4);
           this.fireG = this.loopNoise('lowpass', 420, 0.8);
+          this.mInitMusic();
         }
         if (this.ac.state === 'suspended') this.ac.resume();
       } catch (e) { /* 音なしでも遊べる */ }
@@ -135,6 +137,7 @@
     },
     play(name) {
       if (!this.ac) return;
+      this.mDuckFor(name);
       switch (name) {
         case 'pop': this.tone(520, 900, 0.14, 'sine', 0.22); break;
         case 'thud': this.tone(150, 55, 0.32, 'sine', 0.5); this.noise(0.15, 0.2, 'lowpass', 300); break;
@@ -170,6 +173,106 @@
         case 'swish': this.noise(0.18, 0.12, 'bandpass', 1500, 2600, 1.2); break;
         default: break;
       }
+    },
+    // =====================================================================
+    //  Lyria 4 追加音源（DESIGN_q08）: addMaster(1.0) 経由で SND.master へ合流
+    //  bgm: bgmPhaseGain -> bgmDuckGain (基準 0.18) / scene: 同 (基準 0.19)
+    //  sfx1 (0.24) / sfx2 (0.20)
+    // =====================================================================
+    mInitMusic() {
+      if (this.mAddMaster || !this.ac) return;
+      const ac = this.ac;
+      this.mAddMaster = ac.createGain(); this.mAddMaster.gain.value = 1.0; this.mAddMaster.connect(this.master);
+      this.mBgmPhase = ac.createGain(); this.mBgmPhase.gain.value = 0;
+      this.mBgmDuck = ac.createGain(); this.mBgmDuck.gain.value = 1;
+      this.mBgmPhase.connect(this.mBgmDuck); this.mBgmDuck.connect(this.mAddMaster);
+      this.mScenePhase = ac.createGain(); this.mScenePhase.gain.value = 0;
+      this.mSceneDuck = ac.createGain(); this.mSceneDuck.gain.value = 1;
+      this.mScenePhase.connect(this.mSceneDuck); this.mSceneDuck.connect(this.mAddMaster);
+      this.mSfx1Gain = ac.createGain(); this.mSfx1Gain.gain.value = 0.24;
+      this.mSfx1Duck = ac.createGain(); this.mSfx1Duck.gain.value = 1;
+      this.mSfx1Gain.connect(this.mSfx1Duck); this.mSfx1Duck.connect(this.mAddMaster);
+      this.mSfx2Gain = ac.createGain(); this.mSfx2Gain.gain.value = 0.20;
+      this.mSfx2Duck = ac.createGain(); this.mSfx2Duck.gain.value = 1;
+      this.mSfx2Gain.connect(this.mSfx2Duck); this.mSfx2Duck.connect(this.mAddMaster);
+      this.mBuf = {};
+      const self = this;
+      [['bgm', 'audio/q08_bgm.mp3'], ['scene', 'audio/q08_scene.mp3'], ['sfx1', 'audio/q08_sfx1.mp3'], ['sfx2', 'audio/q08_sfx2.mp3']].forEach(([k, url]) => {
+        fetch(url).then(r => r.arrayBuffer()).then(ab => ac.decodeAudioData(ab)).then(b => {
+          self.mBuf[k] = b;
+          if (k === 'bgm') {
+            const src = ac.createBufferSource(); src.buffer = b; src.loop = true;
+            src.loopStart = 0; src.loopEnd = b.duration;
+            src.connect(self.mBgmPhase); src.start();
+          }
+        }).catch(() => { });
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (!self.ac) return;
+        if (document.hidden) { if (self.ac.suspend) self.ac.suspend().catch(() => { }); }
+        else if (self.ac.state === 'suspended' && self.ac.resume) self.ac.resume().catch(() => { });
+      });
+    },
+    mDuckNode(node, factor, att, hold, rel) {
+      if (!node || !this.ac) return;
+      const t = this.ac.currentTime;
+      node.gain.cancelScheduledValues(t);
+      node.gain.setValueAtTime(node.gain.value, t);
+      node.gain.linearRampToValueAtTime(factor, t + Math.max(0.005, att));
+      node.gain.setValueAtTime(factor, t + Math.max(0.005, att) + hold);
+      node.gain.setTargetAtTime(1, t + Math.max(0.005, att) + hold, Math.max(0.02, rel / 3));
+    },
+    mDuckFor(name) {
+      if (!this.mAddMaster) return;
+      if (name === 'jingle') this.mDuckNode(this.mBgmDuck, 0.35, 0.02, 0.65, 0.60);
+      else if (name === 'yay') { this.mDuckNode(this.mBgmDuck, 0.40, 0.02, 0.40, 0.50); this.mDuckNode(this.mSceneDuck, 0.40, 0.02, 0.40, 0.50); }
+      else if (name === 'crack' || name === 'thud' || name === 'log') { this.mDuckNode(this.mBgmDuck, 0.70, 0.015, 0, 0.25); if (name === 'thud') this.mDuckNode(this.mSfx1Duck, 0.75, 0.015, 0, 0.25); }
+      else if (name === 'pour') this.mDuckNode(this.mBgmDuck, 0.65, 0.05, 2.60, 0.50);
+      else if (name === 'chomp') this.mDuckNode(this.mSceneDuck, 0.62, 0.015, 0, 0.32);
+      else if (name === 'hop' || name === 'flower' || name === 'sparkle') { this.mDuckNode(this.mSceneDuck, 0.78, 0.02, 0, 0.25); this.mDuckNode(this.mSfx2Duck, 0.75, 0.02, 0, 0.25); }
+      else if (name === 'boing' || name === 'sizzle') this.mDuckNode(this.mSfx1Duck, 0.75, 0.015, 0, 0.25);
+    },
+    startScene() {
+      if (!this.ac || !this.mBuf || !this.mBuf.scene || this.mSceneOn) return;
+      const src = this.ac.createBufferSource(); src.buffer = this.mBuf.scene; src.loop = true;
+      src.loopStart = 8.55; src.loopEnd = this.mBuf.scene.duration;
+      src.connect(this.mScenePhase); src.start();
+      this.mSceneSrc = src; this.mSceneOn = true;
+      this.mScenePhase.gain.setTargetAtTime(0.19, this.ac.currentTime, 0.28);
+    },
+    stopScene() {
+      if (!this.mSceneOn) return;
+      this.mSceneOn = false;
+      const src = this.mSceneSrc; this.mSceneSrc = null;
+      this.mScenePhase.gain.setTargetAtTime(0, this.ac.currentTime, 0.28);
+      if (src) setTimeout(() => { try { src.stop(); } catch (e) { } }, 1400);
+    },
+    playSfx1(delay) {
+      if (!this.ac || !this.mBuf || !this.mBuf.sfx1) return;
+      const src = this.ac.createBufferSource(); src.buffer = this.mBuf.sfx1;
+      src.connect(this.mSfx1Gain); src.start(this.ac.currentTime + (delay || 0));
+    },
+    playSfx2(delay) {
+      if (!this.ac || !this.mBuf || !this.mBuf.sfx2) return;
+      const src = this.ac.createBufferSource(); src.buffer = this.mBuf.sfx2;
+      src.connect(this.mSfx2Gain); src.start(this.ac.currentTime + (delay || 0));
+    },
+    updateMusic(phase, pT, bakeP) {
+      if (!this.ac || !this.mAddMaster) return;
+      const work = { start: 1, deliverEggs: 1, eggs: 1, deliverIng: 1, ingredients: 1, whiskIn: 1, mix: 1, mixed: 1, pouring: 1, bake: 1 };
+      let target = 0;
+      if (work[phase]) target = 0.18;
+      if (phase === 'bake' && bakeP > 0.85) target = 0.117;
+      if (phase === 'leave' && pT >= 2.20) target = 0.18;
+      if (phase === 'pouring' && pT >= 0.8 && pT <= 3.4) target *= 0.65;
+      const stirV = this.stirG ? this.stirG.gain.value : 0;
+      target *= 1 - 0.45 * Math.min(1, stirV / 0.35);
+      if (Math.abs(target - this.mBgmLast) > 0.002) {
+        this.mBgmLast = target;
+        this.mBgmPhase.gain.setTargetAtTime(target, this.ac.currentTime, target < 0.17 ? 0.20 : 0.30);
+      }
+      if (phase === 'eat' && pT >= 1.80 && !this.mSceneOn) this.startScene();
+      if (phase !== 'eat' && this.mSceneOn) this.stopScene();
     },
   };
 
@@ -2354,6 +2457,7 @@
           clearHint();
           setPhase('unmold');
           SND.play('ding');
+          SND.playSfx1(0.45);
           sparkBurst(HEARTH.cx, FRAME.plate - 120, 30, null, 480);
           renderCastella();
           cas.stampKind = STAMPS[cycle % STAMPS.length];
@@ -2417,6 +2521,7 @@
             saveShelf();
             shelfWig = 1;
             SND.play('jingle');
+            SND.playSfx2(0.55);
             const r = shelfSlot(shelfItems.length - 1, shelfItems.length);
             sparkBurst(r.cx, r.bottom - 20, 24, null, 300);
           }
@@ -2745,6 +2850,7 @@
     hearth.boost = Math.max(0, hearth.boost - dt * 0.35);
     const fi = fireIntensity();
     SND.setLoop(SND.fireG, fi * 0.12);
+    SND.updateMusic(phase, pT, frame.bake);
     hearth.crackleT -= dt;
     if (hearth.crackleT <= 0) { hearth.crackleT = rand(0.08, 0.5) / (fi * 1.5); if (SND.ac) SND.play('crackle'); }
     if (Math.random() < dt * fi * 4) addP({ type: 'ember', x: HEARTH.cx + rand(-50, 50), y: HEARTH.bottom - 60, vx: rand(-30, 30), vy: rand(-160, -80), life: rand(0.6, 1.2), size: rand(2, 4) });
@@ -2873,6 +2979,7 @@
     get mix() { return bowl.mix; },
     get bake() { return frame.bake; },
     get errors() { return errorCount; },
+    get music() { return SND.mAddMaster ? { bgm: SND.mBgmPhase.gain.value, bgmDuck: SND.mBgmDuck.gain.value, scene: SND.mScenePhase.gain.value, sfx1: SND.mSfx1Gain.gain.value, sfx2: SND.mSfx2Gain.gain.value, buf: Object.keys(SND.mBuf || {}), ctx: SND.ac ? SND.ac.state : null } : null; },
     setSpeed(v) { speed = v; },
     world(x, y) { const r = canvas.getBoundingClientRect(); return { x: r.left + OX + x * S, y: r.top + OY + y * S }; },
     eggPos() { return eggs.filter(e => e.state === 'rest').map(e => ({ x: e.x, y: e.y - EH * 0.5 })); },
