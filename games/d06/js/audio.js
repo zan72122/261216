@@ -3,6 +3,35 @@
 const SND = (() => {
   let ctx = null, master = null, noiseBuf = null;
   let lastPlay = {};
+  // ---- Lyria 4 生成音源（追加レイヤー。既存の合成音は変更しない） ----
+  let L = null, bgmStarted = false, shopMode = false, lastButter = 0;
+  function lLoad(name) {
+    return fetch('audio/' + name + '.mp3')
+      .then((r) => { if (!r.ok) throw new Error(name); return r.arrayBuffer(); })
+      .then((ab) => ctx.decodeAudioData(ab));
+  }
+  function setMusic(b, s, tau) {
+    if (!L) return;
+    L.bgmLevel = b; L.sceneLevel = s;
+    const t = ctx.currentTime;
+    L.bgmGain.gain.setTargetAtTime(b * L.tempMult, t, tau);
+    L.sceneGain.gain.setTargetAtTime(s * L.tempMult, t, tau);
+  }
+  function tempDuck(mult, dur, tau, upTau) {
+    if (!L) return;
+    L.tempMult = mult;
+    const t = ctx.currentTime;
+    L.bgmGain.gain.setTargetAtTime(L.bgmLevel * mult, t, tau || 0.05);
+    L.sceneGain.gain.setTargetAtTime(L.sceneLevel * mult, t, tau || 0.05);
+    clearTimeout(L.tempTimer);
+    L.tempTimer = setTimeout(() => {
+      if (!L) return;
+      L.tempMult = 1;
+      const tt = ctx.currentTime;
+      L.bgmGain.gain.setTargetAtTime(L.bgmLevel, tt, upTau || 0.25);
+      L.sceneGain.gain.setTargetAtTime(L.sceneLevel, tt, upTau || 0.25);
+    }, dur * 1000);
+  }
 
   function init() {
     try {
@@ -28,7 +57,27 @@ const SND = (() => {
         s.connect(ctx.destination); s.start(0);
       }
       if (ctx.state !== 'running') ctx.resume();
+      startLyria();
     } catch (e) { /* 音なしで続行 */ }
+  }
+  function startLyria() {
+    if (bgmStarted || !ctx) return;
+    bgmStarted = true;
+    L = { tempMult: 1, bgmLevel: 0, sceneLevel: 0, bgmGain: ctx.createGain(), sceneGain: ctx.createGain(), sfx1Gain: ctx.createGain(), sfx2Gain: ctx.createGain() };
+    L.bgmGain.gain.value = 0; L.sceneGain.gain.value = 0;
+    L.sfx1Gain.gain.value = 0.112; L.sfx2Gain.gain.value = 0.089;
+    L.bgmGain.connect(master); L.sceneGain.connect(master); L.sfx1Gain.connect(master); L.sfx2Gain.connect(master);
+    lLoad('d06_bgm').then((buf) => {
+      L.bgmBuf = buf;
+      const s = ctx.createBufferSource();
+      s.buffer = buf; s.loop = true; s.loopStart = 0; s.loopEnd = 63.25;
+      s.connect(L.bgmGain); s.start(ctx.currentTime + 0.05);
+      L.bgmSrc = s;
+      setMusic(0.112, 0, 2.2);
+    }).catch(() => {});
+    lLoad('d06_scene').then((buf) => { L.sceneBuf = buf; }).catch(() => {});
+    lLoad('d06_sfx1').then((buf) => { L.sfx1Buf = buf; }).catch(() => {});
+    lLoad('d06_sfx2').then((buf) => { L.sfx2Buf = buf; }).catch(() => {});
   }
   const ready = () => ctx && ctx.state === 'running';
   // 同じ音の鳴りすぎを防ぐ
@@ -151,5 +200,48 @@ const SND = (() => {
       if (!gate('whoosh', 2500)) return;
       noise(1.2, 0.018, 'bandpass', 700, 1200, 0.6, 0, 0.5);
     },
+    // ---- Lyria 4 追加音源 ----
+    startBgm() { startLyria(); },
+    promoteToShopBgm() {
+      if (!L || shopMode) return;
+      if (!L.sceneBuf) { setTimeout(() => this.promoteToShopBgm(), 500); return; }
+      shopMode = true;
+      const s = ctx.createBufferSource();
+      s.buffer = L.sceneBuf; s.loop = true; s.loopStart = 41.75; s.loopEnd = 107.43;
+      s.connect(L.sceneGain); s.start(ctx.currentTime + 0.02, 41.75);
+      L.sceneSrc = s;
+      setMusic(0, 0.141, 1.6);
+      const old = L.bgmSrc;
+      if (old) setTimeout(() => { try { old.stop(); } catch (e) {} }, 6000);
+    },
+    butter() {
+      if (!L || !L.sfx1Buf) return;
+      const now = performance.now();
+      if (now - lastButter < 250) return;
+      lastButter = now;
+      const offsets = [0, 0.95, 1.85, 2.75];
+      const off = offsets[Math.floor(Math.random() * offsets.length)];
+      const s = ctx.createBufferSource();
+      s.buffer = L.sfx1Buf; s.connect(L.sfx1Gain);
+      const t = ctx.currentTime + 0.01;
+      s.start(t, off); s.stop(t + 0.95);
+      tempDuck(0.79, 0.95, 0.03, 0.25);
+    },
+    newDough() {
+      if (!L || !L.sfx2Buf || L.doughSrc) return;
+      const s = ctx.createBufferSource();
+      s.buffer = L.sfx2Buf; s.connect(L.sfx2Gain);
+      s.onended = () => { if (L.doughSrc === s) L.doughSrc = null; };
+      L.doughSrc = s;
+      s.start(ctx.currentTime + 0.01);
+      tempDuck(0.63, 19.92, 0.35, 0.80);
+    },
+    duckBgm(mult, tau) {
+      if (!L) return;
+      if (shopMode) setMusic(0, 0.141 * mult, tau); else setMusic(0.112 * mult, 0, tau);
+    },
+    suspend() { if (ctx && ctx.state === 'running') { try { ctx.suspend(); } catch (e) {} } },
+    resume() { if (ctx && ctx.state !== 'running') { try { ctx.resume(); } catch (e) {} } },
+    lyriaLevels() { return L ? { bgm: L.bgmGain.gain.value, scene: L.sceneGain.gain.value, started: bgmStarted, shop: shopMode } : null; },
   };
 })();
