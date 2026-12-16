@@ -529,6 +529,7 @@
         M.falling.splice(i, 1);
         M.jarAdd(f.gem, f.col);
         G.Audio.tinkle(1, 0.035);
+        G.Audio.jarCascade();
       }
     }
     for (const j of M.jar) {
@@ -551,11 +552,13 @@
     // 指の速さ (px/秒) → 1サブステップあたりの移動量
     const pvx = G.clamp(vx / dt, -1400, 1400), pvy = G.clamp(vy / dt, -1000, 1000);
     const hsub = 1 / 180;
+    let hitCount = 0;
     for (const gm of M.gems) {
       const s = gm.strand;
       const rad = gm.wsize * s.scale * 0.55 + 14;
       const d = G.distSeg(gm.cx, gm.cy, x0, y0, x1, y1);
       if (d < rad) {
+        hitCount++;
         const k = Math.min(1, sp / 30);
         const cvx = (gm.cx - gm.cpx), cvy = (gm.cy - gm.cpy);
         const tvx = pvx * 0.35 * hsub, tvy = pvy * 0.2 * hsub;
@@ -570,6 +573,7 @@
         }
       }
     }
+    if (hitCount >= 2 || (hitCount >= 1 && sp > 18 && M.gems.length >= 3)) G.Audio.swishSparkle();
   };
 
   M.tap = function (x, y) {
