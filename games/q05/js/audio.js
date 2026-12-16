@@ -60,6 +60,7 @@ window.Snd = (function () {
     lfo.connect(lfoG); lfoG.connect(ambGain.gain); lfo.start();
     ambGain.gain.value = 0.02;
     S.ready = true;
+    mInit();
   };
   S.unlock = function () {
     if (!ac) S.init();
@@ -107,6 +108,7 @@ window.Snd = (function () {
   // しゅわしゅわの大きさ（0..1）
   S.fizz = function (level) {
     if (!ok()) return;
+    mLastFizz = level; mActivity();
     const t = ac.currentTime;
     fizzGain.gain.setTargetAtTime(Math.min(0.10, level * 0.05), t, 0.08);
     fizzFilter.frequency.setTargetAtTime(4200 + Math.random() * 2600, t, 0.05);
@@ -183,6 +185,7 @@ window.Snd = (function () {
   // かきまぜ（速さ 0..1）
   S.swish = function (v) {
     if (!ok()) return;
+    mLastSwish = v; mActivity();
     const t = ac.currentTime;
     swishGain.gain.setTargetAtTime(Math.min(0.20, v * 0.2), t, 0.06);
     S._swishLP.frequency.setTargetAtTime(400 + v * 900, t, 0.08);
@@ -191,6 +194,7 @@ window.Snd = (function () {
   // 大きな変化（ミルクの泡ぶろ）
   S.bloom = function () {
     if (!ok()) return;
+    mStopSfx2(0.18);
     const t = ac.currentTime + 0.05;
     const chord = [60, 64, 67, 71, 74, 76, 79, 83, 86, 88];
     chord.forEach((m, i) => bell(t + i * 0.11, mtof(m), 0.08, 2.2));
@@ -232,6 +236,96 @@ window.Snd = (function () {
     const g = ac.createGain(); env(g, t, 0.003, 0.08, 0.08);
     o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.12);
   };
+
+  // =====================================================================
+  //  Lyria 4 追加音源（DESIGN_q05）: 既存バスには触れず comp へ並列接続
+  //  scene(0.055) -> actDuck -> evDuck -> comp / sfx は stingerBus 経由
+  // =====================================================================
+  let mSceneGain = null, mActDuck = null, mEvDuck = null, mStinger = null;
+  let mSfx1Gain = null, mSfx1Fade = null, mSfx2Gain = null, mSfx2Fade = null;
+  const mBuf = {};
+  let mSceneSrc = null, mSfx1Src = null, mSfx2Src = null;
+  let mSfx1Until = 0, mSfx2Last = -99, mLastFizz = 0, mLastSwish = 0, mEvTimer = 0;
+  S.musicNodes = null;
+
+  function mInit() {
+    if (mSceneGain || !ac) return;
+    mSceneGain = ac.createGain(); mSceneGain.gain.value = 0;
+    mActDuck = ac.createGain(); mActDuck.gain.value = 1;
+    mEvDuck = ac.createGain(); mEvDuck.gain.value = 1;
+    mSceneGain.connect(mActDuck); mActDuck.connect(mEvDuck); mEvDuck.connect(comp);
+    mStinger = ac.createGain(); mStinger.gain.value = 1; mStinger.connect(comp);
+    mSfx1Gain = ac.createGain(); mSfx1Gain.gain.value = 0.110;
+    mSfx1Fade = ac.createGain(); mSfx1Fade.gain.value = 1;
+    mSfx1Gain.connect(mSfx1Fade); mSfx1Fade.connect(mStinger);
+    mSfx2Gain = ac.createGain(); mSfx2Gain.gain.value = 0.095;
+    mSfx2Fade = ac.createGain(); mSfx2Fade.gain.value = 1;
+    mSfx2Gain.connect(mSfx2Fade); mSfx2Fade.connect(mStinger);
+    S.musicNodes = { sceneGain: mSceneGain, actDuck: mActDuck, evDuck: mEvDuck, sfx1Gain: mSfx1Gain, sfx2Gain: mSfx2Gain, buffers: mBuf };
+    [['scene', 'audio/q05_scene.mp3'], ['sfx1', 'audio/q05_sfx1.mp3'], ['sfx2', 'audio/q05_sfx2.mp3']].forEach(([k, url]) => {
+      fetch(url).then(r => r.arrayBuffer()).then(ab => ac.decodeAudioData(ab)).then(b => { mBuf[k] = b; }).catch(() => { });
+    });
+  }
+  function mActivity() {
+    if (!mActDuck || !ac) return;
+    const act = Math.max(Math.min(1, mLastFizz / 1.6), Math.min(1, mLastSwish));
+    mActDuck.gain.setTargetAtTime(1 - 0.4 * act, ac.currentTime, act > 0.05 ? 0.10 : 0.50);
+  }
+  function mDuckScene(factor, holdSec, relTau) {
+    if (!mEvDuck || !ac) return;
+    const t = ac.currentTime;
+    mEvDuck.gain.cancelScheduledValues(t);
+    mEvDuck.gain.setTargetAtTime(factor, t, 0.013);
+    if (mEvTimer) clearTimeout(mEvTimer);
+    mEvTimer = setTimeout(() => { if (mEvDuck && ac) mEvDuck.gain.setTargetAtTime(1, ac.currentTime, relTau); }, holdSec * 1000);
+  }
+  function mStopSfx2(fadeSec) {
+    if (!mSfx2Src || !ac) return;
+    const src = mSfx2Src, fd = mSfx2Fade; mSfx2Src = null;
+    try {
+      fd.gain.cancelScheduledValues(ac.currentTime);
+      fd.gain.setTargetAtTime(0.0001, ac.currentTime, Math.max(0.02, fadeSec / 3));
+      src.stop(ac.currentTime + fadeSec + 0.1);
+    } catch (e) { }
+    setTimeout(() => { if (mSfx2Fade) mSfx2Fade.gain.value = 1; }, (fadeSec + 0.3) * 1000);
+  }
+  S.startBathScene = function () {
+    mInit();
+    if (!ac || mSceneSrc || !mBuf.scene) return;
+    const src = ac.createBufferSource(); src.buffer = mBuf.scene; src.loop = true;
+    src.loopStart = 0; src.loopEnd = mBuf.scene.duration;
+    src.connect(mSceneGain); src.start();
+    mSceneSrc = src;
+    const t = ac.currentTime;
+    mSceneGain.gain.cancelScheduledValues(t);
+    mSceneGain.gain.setValueAtTime(0.0001, t);
+    mSceneGain.gain.linearRampToValueAtTime(0.055, t + 2.5);
+  };
+  S.playSplitSfx = function () {
+    mInit();
+    if (!ac || !mBuf.sfx1) return;
+    mStopSfx2(0.18);
+    const t = ac.currentTime + 0.55;
+    if (mSfx1Src) { try { mSfx1Src.stop(); } catch (e) { } }
+    const src = ac.createBufferSource(); src.buffer = mBuf.sfx1;
+    src.connect(mSfx1Gain); src.start(t);
+    mSfx1Src = src; mSfx1Until = t + mBuf.sfx1.duration;
+    mDuckScene(0.14, 4.40, 0.40);
+  };
+  S.playLandSfx = function () {
+    mInit();
+    if (!ac || !mBuf.sfx2) return;
+    const now = ac.currentTime;
+    if (now < mSfx1Until) { mDuckScene(0.55, 0.35, 0.13); return; }
+    if (now - mSfx2Last < 6.0) { mDuckScene(0.55, 0.35, 0.13); return; }
+    mSfx2Last = now;
+    const src = ac.createBufferSource(); src.buffer = mBuf.sfx2;
+    src.connect(mSfx2Gain); src.start(now + 0.22);
+    mSfx2Src = src;
+    src.onended = () => { if (mSfx2Src === src) mSfx2Src = null; };
+    mDuckScene(0.16, 5.50, 0.33);
+  };
+  S.musicStopSfx2 = function () { mStopSfx2(0.18); };
 
   return S;
 })();
