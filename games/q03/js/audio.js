@@ -28,6 +28,7 @@
           const g = this.ac.createGain(); g.gain.value = 0;
           src.connect(f); f.connect(f2); f2.connect(g); g.connect(this.out); src.start();
           this.rainG = g;
+          this.initMusic();
         }
         if (this.ac.state !== 'running') this.ac.resume();
         const b = this.ac.createBuffer(1, 1, 22050);
@@ -99,6 +100,7 @@
     },
     sprout() {
       if (!this.ready() || !this.gap('sprout', 0.2)) return;
+      this._evDuck(0.55, 0.05, 0.6, 0.8);
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(f, 0.25, { type: 'triangle', vol: 0.09, at: i * 0.08 }));
     },
     fanfare() {
@@ -108,6 +110,7 @@
     },
     happy() {
       if (!this.ready() || !this.gap('happy', 0.5)) return;
+      this._evDuck(0.30, 0.05, 1.0, 1.2);
       [659.25, 783.99, 1046.5, 1318.51, 1567.98].forEach((f, i) => this.tone(f, 0.28, { vol: 0.08, at: i * 0.07 }));
     },
     rustle() {
@@ -133,7 +136,110 @@
     },
     drip() { if (this.ready() && this.gap('drip', 0.09)) this.tone(1200 + Math.random() * 600, 0.07, { slide: 500, vol: 0.03 }); },
     ground() { if (this.ready() && this.gap('ground', 0.08)) this.tone(Q.pick(PENTA), 0.2, { type: 'triangle', vol: 0.06 }); },
-    sun() { if (this.ready() && this.gap('sun', 0.3)) [783.99, 1046.5, 1318.51].forEach((f, i) => this.tone(f, 0.35, { vol: 0.06, at: i * 0.06 })); },
-    setRain(v) { if (this.rainG && this.ac) this.rainG.gain.setTargetAtTime(Math.min(0.2, v * 0.16), this.ac.currentTime, 0.6); },
+    sun() { if (this.ready() && this.gap('sun', 0.3)) { this._evDuck(0.55, 0.05, 0.6, 0.8); [783.99, 1046.5, 1318.51].forEach((f, i) => this.tone(f, 0.35, { vol: 0.06, at: i * 0.06 })); } },
+    setRain(v) {
+      if (this.rainG && this.ac) this.rainG.gain.setTargetAtTime(Math.min(0.2, v * 0.16), this.ac.currentTime, 0.6);
+      // Lyria: 雨ダッキング（rainV は呼び出し側で max(rainAmt, local*0.6) 済み）
+      if (this.wDuckG && this.ac) this.wDuckG.gain.setTargetAtTime(1 - 0.5 * Math.min(1, v), this.ac.currentTime, 0.6);
+    },
+
+    // ---- Lyria 4 追加音源（DESIGN_q03）: 既存 out/comp には触れず musicBus から destination へ並列接続 ----
+    initMusic() {
+      if (this._mReady || !this.ac) return;
+      this._mReady = true;
+      const ac = this.ac;
+      const g = (v) => { const n = ac.createGain(); n.gain.value = v; return n; };
+      this.musicBus = g(1); this.musicBus.connect(ac.destination);
+      this.evDuckG = g(1); this.evDuckG.connect(this.musicBus);
+      this.wDuckG = g(1); this.wDuckG.connect(this.evDuckG);
+      this.xDay = g(1); this.xDay.connect(this.wDuckG);
+      this.xNight = g(0); this.xNight.connect(this.wDuckG);
+      this.bgmFade = g(0); this.bgmFade.connect(this.xDay);
+      this.sceneFade = g(0); this.sceneFade.connect(this.xNight);
+      this.sfx1G = g(0.165); this.sfx1G.connect(this.musicBus);
+      this.sfx2G = g(0.155); this.sfx2G.connect(this.musicBus);
+      this._mBuf = {}; this._mNight = false; this._sfx1Until = 0; this._sfx1Cool = 0; this._ev = [];
+      const files = { bgm: 'audio/q03_bgm.mp3', scene: 'audio/q03_scene.mp3', sfx1: 'audio/q03_sfx1.mp3', sfx2: 'audio/q03_sfx2.mp3' };
+      for (const k in files) {
+        fetch(files[k]).then(r => r.arrayBuffer()).then(ab => ac.decodeAudioData(ab)).then(buf => {
+          this._mBuf[k] = buf;
+          if (k === 'bgm') this._startBgm();
+          if (k === 'scene' && this._mNight) this._startScene();
+        }).catch(() => {});
+      }
+    },
+    _startBgm() {
+      if (this._bgmSrc || !this._mBuf.bgm) return;
+      const s = this.ac.createBufferSource();
+      s.buffer = this._mBuf.bgm; s.loop = true; s.connect(this.bgmFade); s.start();
+      this._bgmSrc = s;
+      if (!this._mNight) this.bgmFade.gain.setTargetAtTime(0.095, this.ac.currentTime, 0.67);
+    },
+    _startScene() {
+      if (!this._mBuf.scene) return;
+      if (this._sceneSrc) { try { this._sceneSrc.stop(); } catch (e) {} this._sceneSrc = null; }
+      const s = this.ac.createBufferSource();
+      s.buffer = this._mBuf.scene; s.loop = true; s.connect(this.sceneFade); s.start();
+      this._sceneSrc = s;
+      if (this._mNight) this.sceneFade.gain.setTargetAtTime(0.075, this.ac.currentTime, 1.17);
+    },
+    _evDuck(val, att, hold, rel) {
+      if (!this._mReady) return;
+      this._ev.push({ val, until: this.ac.currentTime + hold, rel, att });
+      this._applyEv();
+      setTimeout(() => this._applyEv(), (hold + rel * 4 + 0.1) * 1000);
+    },
+    _applyEv() {
+      if (!this.evDuckG) return;
+      const now = this.ac.currentTime;
+      this._ev = this._ev.filter(e => now < e.until + e.rel * 4);
+      let target = 1, tau = 0.4;
+      for (const e of this._ev) if (now < e.until && e.val < target) { target = e.val; tau = Math.max(0.01, e.att / 3); }
+      if (target === 1) { let rel = 1.2; for (const e of this._ev) rel = Math.max(rel, e.rel); tau = rel / 3; }
+      this.evDuckG.gain.setTargetAtTime(target, now, tau);
+    },
+    updateNight(night) {
+      if (!this._mReady) return;
+      const now = this.ac.currentTime;
+      if (!this._mNight && night >= 0.55) {
+        this._mNight = true;
+        this.xDay.gain.setTargetAtTime(0, now, 1.17);
+        this.xNight.gain.setTargetAtTime(1, now, 1.17);
+        this._startScene();
+      } else if (this._mNight && night <= 0.45) {
+        this._mNight = false;
+        this.xDay.gain.setTargetAtTime(1, now, 1.17);
+        this.xNight.gain.setTargetAtTime(0, now, 1.17);
+        if (this._sceneSrc) { const s = this._sceneSrc; this._sceneSrc = null; try { s.stop(now + 4); } catch (e) {} }
+      }
+    },
+    playSfx1() {
+      if (!this._mReady || !this._mBuf.sfx1) return;
+      const now = this.ac.currentTime;
+      if (now < this._sfx1Cool) return; // 12秒クールダウン
+      this._sfx1Cool = now + 12.0;
+      const fg = this.ac.createGain(); fg.gain.value = 1; fg.connect(this.sfx1G);
+      const s = this.ac.createBufferSource(); s.buffer = this._mBuf.sfx1; s.connect(fg);
+      s.start(now + 0.80); // 既存 fanfare の合図を先に聴かせる
+      this._sfx1Src = s; this._sfx1Fade = fg; this._sfx1Until = now + 0.80 + 11.45;
+      this._evDuck(0.22, 0.05, 8.8, 2.0);
+    },
+    stopSfx1Early() {
+      if (this._sfx1Fade && this.ac) {
+        const now = this.ac.currentTime;
+        this._sfx1Fade.gain.cancelScheduledValues(now);
+        this._sfx1Fade.gain.setTargetAtTime(0, now, 0.12); // 約0.35秒で消す
+        if (this._sfx1Src) { try { this._sfx1Src.stop(now + 0.5); } catch (e) {} }
+        this._sfx1Until = 0;
+      }
+    },
+    playSfx2(delay) {
+      if (!this._mReady || !this._mBuf.sfx2) return;
+      const now = this.ac.currentTime;
+      if (now < this._sfx1Until) return; // sfx1 再生中は見送る
+      const s = this.ac.createBufferSource(); s.buffer = this._mBuf.sfx2; s.connect(this.sfx2G);
+      s.start(now + (delay || 0));
+      this._evDuck(0.25, 0.20, 6.2, 2.0);
+    },
   };
 })();
