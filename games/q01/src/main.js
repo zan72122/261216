@@ -124,6 +124,7 @@
     const ng = [2, 4, 6][lvl];
     for (let i = 0; i < ng; i++) Q.fx.glint(g.x + Q.rand(-R * 0.7, R * 0.7), topY + Q.rand(-6, 16), Q.rand(18, 30) * (1 + lvl * 0.25), 0.7, i * 0.22);
     if (lvl === 2) Q.fx.rainbow(g.x, topY);
+    if (lvl === 2) A.playSfx1();
     Q.cats.celebrate(g.x);
   }
 
@@ -579,6 +580,7 @@
     S.dayP = (S.dayP + dt / DAY_LEN) % 1;
     S.day = Q.scene.dayInfo(S.dayP);
     S.lampOn = Q.smoothstep(0.75, 0.4, S.day.light);
+    A.updateDayNight(S.lampOn);
     if (S.cowCool > 0) S.cowCool -= dt;
     for (const tm of S.timers) {
       tm.t -= dt;
