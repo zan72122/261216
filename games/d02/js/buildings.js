@@ -105,6 +105,7 @@ export function collapseOldest() {
   if (alive.length < MAXB) return false;
   alive.sort((a, b) => b.age - a.age);
   alive[0].collapsing = 0.0001;
+  hooks.collapse && hooks.collapse(alive[0]);
   return true;
 }
 
