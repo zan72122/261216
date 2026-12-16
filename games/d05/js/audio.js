@@ -41,6 +41,7 @@
     s.start(0);
     A.build();
     A.startAmbient();
+    A._startLyria();
     A.ready = true;
     if (ctx.state !== 'running') ctx.resume();
   };
@@ -315,6 +316,7 @@
     }
     const seq = [0, 1, 2, 4];
     seq.forEach((ni, i) => A.play(A.bufs.bell[ni], { gain: 0.05, delay: 1.2 + i * 0.45, pan: -0.3 + i * 0.2 }));
+    A.sunriseBellTail();
   };
   A.startAmbient = function () {
     const ctx = A.ctx;
@@ -337,4 +339,72 @@
   };
   A.suspend = function () { if (A.ctx && A.ctx.state === 'running') A.ctx.suspend(); };
   A.resume = function () { if (A.ctx && A.ctx.state !== 'running') A.ctx.resume(); };
+
+  // ---- Lyria 4 生成音源（追加レイヤー。既存の合成音は一切変更しない） ----
+  A.BGM_BASE = 0.126;
+  A.SCENE_BASE = 0.100;
+  A._bgmStarted = false;
+  A._lyria = null;
+  function lyriaLoad(name) {
+    return fetch('audio/' + name + '.mp3')
+      .then((r) => { if (!r.ok) throw new Error(name); return r.arrayBuffer(); })
+      .then((ab) => A.ctx.decodeAudioData(ab));
+  }
+  function lyriaGain(v) { const g = A.ctx.createGain(); g.gain.value = v; g.connect(A.master); return g; }
+  function lyriaSrc(buf, gainNode, loop, ls, le) {
+    const s = A.ctx.createBufferSource();
+    s.buffer = buf; s.loop = !!loop;
+    if (loop) { s.loopStart = ls || 0; s.loopEnd = le || buf.duration; }
+    s.connect(gainNode); return s;
+  }
+  function duckTo(L, mult, sec) { if (L && L.bgmGain) L.bgmGain.gain.setTargetAtTime(A.BGM_BASE * mult, A.ctx.currentTime, sec); }
+  A._startLyria = function () {
+    if (A._bgmStarted || !A.ctx) return;
+    A._bgmStarted = true;
+    const L = (A._lyria = {});
+    L.bgmGain = lyriaGain(0);
+    L.sceneBus = lyriaGain(A.SCENE_BASE);
+    L.sfx1Gain = lyriaGain(0.126);
+    L.sfx2Gain = lyriaGain(0.100);
+    lyriaLoad('d05_bgm').then((buf) => {
+      L.bgmBuf = buf;
+      const s = lyriaSrc(buf, L.bgmGain, true, 0.05, 82.10);
+      s.start(A.ctx.currentTime + 0.10, 0.05);
+      L.bgmGain.gain.setTargetAtTime(A.BGM_BASE, A.ctx.currentTime, 2.20);
+    }).catch(() => {});
+    lyriaLoad('d05_scene').then((buf) => { L.sceneBuf = buf; }).catch(() => {});
+    lyriaLoad('d05_sfx1').then((buf) => { L.sfx1Buf = buf; }).catch(() => {});
+    lyriaLoad('d05_sfx2').then((buf) => { L.sfx2Buf = buf; }).catch(() => {});
+  };
+  // 春の気配フレーズ（アイテム3個目・12個目）
+  A.playScenePhrase = function () {
+    const L = A._lyria; if (!L || !L.sceneBuf || !A.ctx) return;
+    if (L.sceneSrc) { try { L.sceneSrc.stop(); } catch (e) {} L.sceneSrc = null; }
+    duckTo(L, 0.32, 0.45);
+    const s = lyriaSrc(L.sceneBuf, L.sceneBus, false);
+    s.onended = () => { if (L.sceneSrc === s) { L.sceneSrc = null; duckTo(L, 1.00, 0.90); } };
+    L.sceneSrc = s;
+    s.start(A.ctx.currentTime + 0.02);
+  };
+  // 氷の宝石のきらめき（25個到達・雲明け）
+  A.playJewelShimmer = function () {
+    const L = A._lyria; if (!L || !L.sfx1Buf || !A.ctx) return;
+    if (L.sfx1Src) return;
+    const s = lyriaSrc(L.sfx1Buf, L.sfx1Gain, false);
+    s.onended = () => { if (L.sfx1Src === s) L.sfx1Src = null; };
+    L.sfx1Src = s; s.start(A.ctx.currentTime + 0.02);
+  };
+  // 雲で日が陰るとき
+  A.playCloudCool = function () {
+    const L = A._lyria; if (!L || !A.ctx) return;
+    duckTo(L, 0.72, 1.20);
+    if (L.sceneSrc) { try { L.sceneSrc.stop(A.ctx.currentTime + 0.40); } catch (e) {} L.sceneSrc = null; }
+    setTimeout(() => duckTo(L, 1.00, 1.20), 7000);
+  };
+  // 朝日のベルの余韻レイヤー
+  A.sunriseBellTail = function () {
+    const L = A._lyria; if (!L || !L.sfx2Buf || !A.ctx) return;
+    const s = lyriaSrc(L.sfx2Buf, L.sfx2Gain, false);
+    s.start(A.ctx.currentTime + 0.02, 2.50);
+  };
 })();
