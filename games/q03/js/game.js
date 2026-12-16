@@ -557,6 +557,7 @@
     hearts(c.x, c.y - 10 * U, 4);
     makeStain(f.x, f.y + 2 * U, TYPES[f.type].juice, (26 + f.peak) * U, 0.34, f.type);
     for (const a of S.animals) if (a.fruit === f) toHappy(a);
+    Snd.stopSfx1Early();
     Snd.happy();
   }
   function updateSeeds(dt) {
@@ -653,6 +654,7 @@
     f.called = true;
     if (S.firstGiant < 0) S.firstGiant = S.t;
     Snd.fanfare();
+    Snd.playSfx1();
     S.callT = 0;
   }
   function animalDirector(dt) {
@@ -851,7 +853,7 @@
   function updateWeather(dt) {
     S.nextRain -= dt;
     if (!S.rainOn && S.nextRain <= 0) { S.rainOn = true; S.rainLeft = R(16, 22); }
-    if (S.rainOn) { S.rainLeft -= dt; if (S.rainLeft <= 0) { S.rainOn = false; S.nextRain = R(100, 140); S.rainbowT = 26; } }
+    if (S.rainOn) { S.rainLeft -= dt; if (S.rainLeft <= 0) { S.rainOn = false; S.nextRain = R(100, 140); S.rainbowT = 26; Snd.playSfx2(1.0); } }
     S.rainAmt += ((S.rainOn ? 1 : 0) - S.rainAmt) * Math.min(1, dt * 0.5);
     if (S.rainbowT > 0) S.rainbowT -= dt;
     S.rainbow += ((S.rainbowT > 0 && !S.rainOn ? 1 : 0) - S.rainbow) * Math.min(1, dt * 0.4);
@@ -1210,6 +1212,7 @@
   function update(dt) {
     S.t += dt; S.idle += dt;
     const di = dayInfo(); S.night = di.night; S.dusk = di.dusk;
+    Snd.updateNight(S.night);
     director(dt);
     updateWeather(dt);
     for (const t of S.trees) updateTree(t, dt);
