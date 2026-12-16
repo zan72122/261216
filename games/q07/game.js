@@ -648,6 +648,7 @@
       addSpark(sx, sy, d.pinR * 2.4 + 6, rand(0.4, 0.8), false);
       if (Math.random() < 0.45) parts.push({ type: 'steam', x: sx, y: sy, t: 0, life: rand(1.2, 2), size: d.pinR * 3 + 10 });
       if (d.pinR > 6) Sound.ping((sx / W) * 2 - 1);
+      if (d.pinR > 10) Sound.evapRing();
     }
   }
 
@@ -1140,7 +1141,7 @@
     soundTimer += dt;
     if (soundTimer > 0.2) {
       soundTimer = 0;
-      Sound.update(clamp(wx.rainNow / 60, 0, 1), clamp(Math.abs(wx.wind), 0, 1));
+      Sound.update(clamp(wx.rainNow / 60, 0, 1), clamp(Math.abs(wx.wind), 0, 1), wx.phase, wx.sun, wx.sunTime);
     }
   }
 
