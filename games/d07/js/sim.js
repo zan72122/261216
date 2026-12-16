@@ -60,6 +60,10 @@ class Beach {
   }
   seaFrac(t) { return 0.085 + 0.115 * this.tideAt(t); }
 
+  isDryingPhase() {
+    return this.t >= 68 && this.tideAt(this.t) < 0.72 && this.tideAt(this.t + 1) <= this.tideAt(this.t) + 1e-4;
+  }
+
   idx(px, py) {
     let x = Math.floor(px / this.cell), y = Math.floor(py / this.cell);
     if (x < 0) x = 0; else if (x >= this.W) x = this.W - 1;
@@ -210,7 +214,16 @@ class Beach {
     for (const w of this.waves) {
       const st = this.waveState(w, t);
       w.st = st;
-      if (!st || st.ph === 4) continue;
+      if (!st || st.ph === 4) {
+        if (st && st.ph === 4) {
+          if (w.big) this.afterBigWaveEvt = true;
+          else if (t >= 180) {
+            const c = (t - 112) % 140;
+            if (c >= 80 && c < 92 && w.R / this.vh > 0.42 && t - (this.lastIslandEvt || -1e9) > 90) { this.lastIslandEvt = t; this.afterBigWaveEvt = true; }
+          }
+        }
+        continue;
+      }
       keep.push(w);
       if (st.ph === 0) brk.push(w); else act.push(w);
     }
