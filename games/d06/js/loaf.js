@@ -504,6 +504,7 @@ class Loaf {
         }
       }
       const b = Bu[k];
+      if (!this.poolSndDone && b > 0.024 && P[k] < -0.025) { this.poolSndDone = true; this.events.push({ type: 'butter' }); }
       if (b > 1e-5) {
         Bu[k] = b * absorb;
         const sh = Math.min(1, b * 70);
