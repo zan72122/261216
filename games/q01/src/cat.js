@@ -248,6 +248,7 @@
           setState(c, 'lick', 2.2);
           Q.fx.heart(c.x + c.face * 30 * c.size, c.y - 110 * c.size);
           Q.audio.purr();
+          Q.audio.playSfx2();
         } else {
           p.vol = Math.max(0, p.vol - dt * 0.016);
           c.lapT -= dt;
