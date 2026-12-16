@@ -358,6 +358,7 @@ var Game = (function () {
     envFrom = World.copyEnv(env); envTo = World.ENVS[n]; envT = 0; envDur = n === 4 ? 5 : 4.2;
     Sound.setStage(n);
     Sound.stageUp(n);
+    if (n === 1) Sound.dawnBirds();
     if (n === 1) startSweep(-0.15 * W, -0.15 * H);
     else if (n === 2) startSweep(W * 0.45, -0.35 * H);
     else if (n === 3) startSweep(W * 1.15, H * 0.25);
@@ -374,6 +375,7 @@ var Game = (function () {
     finaleOn = true;
     setStage(4);
     Sound.finale();
+    Sound.playFinale();
     p.glow = 2.5;
     later(1.5, function () {
       for (var i = 0; i < 20; i++) { var f = World.makeFirefly(W, H); var a = U.rand(0, U.TAU); f.x = p.x + Math.cos(a) * p.r * 1.3; f.y = p.y + Math.sin(a) * p.r * 1.3; f.orbit = { p: p, a: a, r: p.r * U.rand(0.9, 1.4) }; ffs.push(f); }
