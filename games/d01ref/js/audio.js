@@ -255,10 +255,10 @@
   };
   const BGM_NORMAL_LEVEL = 0.055;
   const BGM_BAKE_LEVEL = 0.075;
-  // ループ点は波形実測で調整（通常：末尾は −75 dB 級の無音、焼き：末尾フェードの底）
+  // ループ点は波形実測で調整（通常：末尾は −75 dB 級の無音、焼き：冒頭の最静窓 7.75秒／末尾フェードの同レベル点 125.0秒、いずれも RMS −69 dB 級）
   const LOOP = {
     normal: { start: 4.0, end: 102.25 },
-    bake: { start: 4.5, end: 110.25 },
+    bake: { start: 7.75, end: 125.0 },
   };
 
   function bgmLoad(name, url) {
