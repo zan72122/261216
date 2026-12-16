@@ -11,6 +11,7 @@
         const c = A.ctx = new AC();
         const comp = c.createDynamicsCompressor();
         comp.threshold.value = -16; comp.ratio.value = 5;
+        A.comp = comp;
         A.master = c.createGain(); A.master.gain.value = 0.6;
         A.master.connect(comp); comp.connect(c.destination);
         const len = Math.floor(c.sampleRate * 2);
@@ -22,6 +23,7 @@
         s.buffer = c.createBuffer(1, 1, c.sampleRate);
         s.connect(c.destination); s.start(0);
         startAmbient();
+        mInit();
         A.ready = true;
       }
       if (A.ctx.state === 'suspended') A.ctx.resume();
@@ -80,6 +82,7 @@
 
   A.surge = function (big) {
     if (!ok('surge', 0.6)) return;
+    mSurgeDuck(big);
     if (big) {
       noise(3.6, 0.55, 'bandpass', 220, 1300, 0.6, 0, 0.9);
       noise(3.0, 0.25, 'lowpass', 120, 300, 0.5, 0.2, 0.6);
@@ -135,5 +138,105 @@
   A.chime = function () {
     if (!ok('chime', 1.5)) return;
     for (let i = 0; i < 6; i++) tone('sine', PENTA[i] * 1, 0, 0.5, 0.07, i * 0.12, 0.01);
+  };
+
+  // =====================================================================
+  //  Lyria 4 追加音源（DESIGN_q06）: A.master と並列に A.comp へ合流
+  //  bgm/scene (各 0.065 × 昼夜係数) -> musicDuckGain -> comp
+  //  sfx1 (0.105) / sfx2 (0.085) -> stingerBus -> comp
+  // =====================================================================
+  let mBgmGain = null, mSceneGain = null, mDuck = null, mStinger = null;
+  let mSfx1Gain = null, mSfx2Gain = null, mSfx2Fade = null;
+  const mBuf = {};
+  let mBgmSrc = null, mSceneSrc = null, mSfx1Src = null, mSfx2Src = null;
+  let mNight = 0, mSfx1Until = 0, mSfx2Last = -99, mDuckTimer = 0;
+  A.musicNodes = null;
+
+  function mInit() {
+    if (mDuck || !A.ctx) return;
+    const c = A.ctx;
+    mDuck = c.createGain(); mDuck.gain.value = 1; mDuck.connect(A.comp);
+    mBgmGain = c.createGain(); mBgmGain.gain.value = 0.065; mBgmGain.connect(mDuck);
+    mSceneGain = c.createGain(); mSceneGain.gain.value = 0; mSceneGain.connect(mDuck);
+    mStinger = c.createGain(); mStinger.gain.value = 1; mStinger.connect(A.comp);
+    mSfx1Gain = c.createGain(); mSfx1Gain.gain.value = 0.105; mSfx1Gain.connect(mStinger);
+    mSfx2Gain = c.createGain(); mSfx2Gain.gain.value = 0.085;
+    mSfx2Fade = c.createGain(); mSfx2Fade.gain.value = 1;
+    mSfx2Gain.connect(mSfx2Fade); mSfx2Fade.connect(mStinger);
+    A.musicNodes = { bgmGain: mBgmGain, sceneGain: mSceneGain, duck: mDuck, sfx1Gain: mSfx1Gain, sfx2Gain: mSfx2Gain, buffers: mBuf };
+    [['bgm', 'audio/q06_bgm.mp3'], ['scene', 'audio/q06_scene.mp3'], ['sfx1', 'audio/q06_sfx1.mp3'], ['sfx2', 'audio/q06_sfx2.mp3']].forEach(([k, url]) => {
+      fetch(url).then(r => r.arrayBuffer()).then(ab => c.decodeAudioData(ab)).then(b => {
+        mBuf[k] = b;
+        if (k === 'bgm') mStartBgm();
+      }).catch(() => { });
+    });
+  }
+  function mStartBgm() {
+    if (!A.ctx || mBgmSrc || !mBuf.bgm) return;
+    const src = A.ctx.createBufferSource(); src.buffer = mBuf.bgm; src.loop = true;
+    src.loopStart = 0; src.loopEnd = mBuf.bgm.duration;
+    src.connect(mBgmGain); src.start();
+    mBgmSrc = src;
+  }
+  function mDuckTo(factor, attackTau, holdSec, relTau) {
+    if (!mDuck || !A.ctx) return;
+    const t = A.ctx.currentTime;
+    mDuck.gain.cancelScheduledValues(t);
+    mDuck.gain.setTargetAtTime(factor, t, attackTau);
+    if (mDuckTimer) clearTimeout(mDuckTimer);
+    mDuckTimer = setTimeout(() => { if (mDuck && A.ctx) mDuck.gain.setTargetAtTime(1, A.ctx.currentTime, relTau); }, (attackTau * 3 + holdSec) * 1000);
+  }
+  function mSurgeDuck(big) {
+    if (!mDuck) return;
+    if (big) mDuckTo(0.12, 0.35, 5.2, 0.60);
+    else mDuckTo(0.62, 0.30, 0.80, 0.37);
+  }
+  A.setNight = function (night) {
+    if (!mDuck || !A.ctx) return;
+    mNight = night;
+    const t = A.ctx.currentTime;
+    mBgmGain.gain.setTargetAtTime(0.065 * (1 - night), t, 0.4);
+    mSceneGain.gain.setTargetAtTime(0.065 * night, t, 0.4);
+    if (night > 0 && mBuf.scene && !mSceneSrc) {
+      const src = A.ctx.createBufferSource(); src.buffer = mBuf.scene; src.loop = true;
+      src.loopStart = 0; src.loopEnd = mBuf.scene.duration;
+      src.connect(mSceneGain); src.start();
+      mSceneSrc = src;
+    }
+    if (night <= 0 && mSceneSrc) {
+      const src = mSceneSrc; mSceneSrc = null;
+      setTimeout(() => { try { src.stop(); } catch (e) { } }, 2500);
+    }
+  };
+  function mStopSfx2() {
+    if (!mSfx2Src || !A.ctx) return;
+    const src = mSfx2Src; mSfx2Src = null;
+    try {
+      mSfx2Fade.gain.cancelScheduledValues(A.ctx.currentTime);
+      mSfx2Fade.gain.setTargetAtTime(0.0001, A.ctx.currentTime, 0.07);
+      src.stop(A.ctx.currentTime + 0.3);
+    } catch (e) { }
+    setTimeout(() => { if (mSfx2Fade) mSfx2Fade.gain.value = 1; }, 600);
+  }
+  A.playMoveSfx = function () {
+    if (!A.ctx || !mBuf.sfx1) return;
+    mStopSfx2();
+    const t = A.ctx.currentTime + 0.38;
+    const src = A.ctx.createBufferSource(); src.buffer = mBuf.sfx1;
+    src.connect(mSfx1Gain); src.start(t);
+    mSfx1Src = src; mSfx1Until = t + mBuf.sfx1.duration;
+    mDuckTo(0.30, 0.08, 4.30, 0.33);
+  };
+  A.playWelcomeSfx = function () {
+    if (!A.ctx || !mBuf.sfx2) return;
+    const now = A.ctx.currentTime;
+    if (now < mSfx1Until) return;
+    if (now - mSfx2Last < 5.0) return;
+    mSfx2Last = now;
+    const src = A.ctx.createBufferSource(); src.buffer = mBuf.sfx2;
+    src.connect(mSfx2Gain); src.start(now + 0.32);
+    mSfx2Src = src;
+    src.onended = () => { if (mSfx2Src === src) mSfx2Src = null; };
+    mDuckTo(0.42, 0.08, 4.00, 0.30);
   };
 })(window.Q6);
