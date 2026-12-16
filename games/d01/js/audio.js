@@ -44,6 +44,7 @@
         s.connect(ac.destination);
         s.start(0);
       }
+      lyStart();
       if (ac.state !== 'running') ac.resume();
     } catch (e) { /* 音が出なくてもゲームは続く */ }
   };
@@ -160,6 +161,7 @@
   };
   // きらりん
   A.kirarin = function () {
+    lyDuckPulse(0.45, 1100);
     const notes = [1568, 2093, 2637, 3136, 4186];
     notes.forEach((f, i) => A.bell(f, 0.06 - i * 0.006, 1.6, i * 0.075, 0.9));
     A.bell(5274, 0.02, 1.8, 0.42, 1);
@@ -237,5 +239,127 @@
     const v = G.clamp(speed / 1500, 0, 1);
     drawGain.gain.setTargetAtTime(v * 0.022, t, 0.05);
     drawFilt.frequency.setTargetAtTime(1600 + v * 2200, t, 0.08);
+  };
+
+  // ================= Lyria 4 生成音源（追加レイヤー。既存の合成音は一切変更しない） =================
+  const LY = { started: false, bufs: {}, bgmGain: null, bgmDuck: null, duckBase: 1.0, sceneSrc: null, sceneGain: null, lastJar: 0, lastSpark: 0 };
+
+  function lyLoad(name, url) {
+    fetch(url).then((r) => r.arrayBuffer()).then((ab) => ac.decodeAudioData(ab))
+      .then((b) => { LY.bufs[name] = b; }).catch(() => {});
+  }
+  function lyStart() {
+    if (LY.started || !ac) return;
+    LY.started = true;
+    LY.bgmGain = ac.createGain();
+    LY.bgmGain.gain.value = 0.0001;
+    LY.bgmDuck = ac.createGain();
+    LY.bgmDuck.gain.value = 1.0;
+    LY.bgmGain.connect(LY.bgmDuck);
+    LY.bgmDuck.connect(out);
+    lyLoad('bgm', 'audio/d01_bgm.mp3');
+    lyLoad('scene', 'audio/d01_scene.mp3');
+    lyLoad('sfx1', 'audio/d01_sfx1.mp3');
+    lyLoad('sfx2', 'audio/d01_sfx2.mp3');
+    const iv = setInterval(() => {
+      if (!LY.bufs.bgm) return;
+      clearInterval(iv);
+      const s = ac.createBufferSource();
+      s.buffer = LY.bufs.bgm;
+      s.loop = true;
+      s.connect(LY.bgmGain);
+      s.start();
+      const t = ac.currentTime;
+      LY.bgmGain.gain.cancelScheduledValues(t);
+      LY.bgmGain.gain.setValueAtTime(0.0001, t);
+      LY.bgmGain.gain.exponentialRampToValueAtTime(0.055, t + 1.5);
+    }, 200);
+    setTimeout(() => clearInterval(iv), 30000);
+  }
+  function lyDuckTo(level, sec) {
+    if (!LY.bgmDuck || !ac) return;
+    const t = ac.currentTime;
+    const lv = Math.max(0.0001, level);
+    LY.bgmDuck.gain.cancelScheduledValues(t);
+    LY.bgmDuck.gain.setValueAtTime(Math.max(0.0001, LY.bgmDuck.gain.value), t);
+    LY.bgmDuck.gain.exponentialRampToValueAtTime(lv, t + (sec || 0.3));
+  }
+  function lyDuckPulse(level, holdMs) {
+    if (!LY.bgmDuck) return;
+    const base = LY.duckBase;
+    lyDuckTo(Math.min(base, level), 0.1);
+    setTimeout(() => { if (LY.duckBase === base) lyDuckTo(base, 0.6); }, holdMs);
+  }
+  // 焼成シーン曲の開始（飛び出しと同時）と BGM ダッキング
+  A.bakeSceneStart = function () {
+    if (!ok() || !LY.bufs.scene) return;
+    A.bakeSceneStop(0.05);
+    const t = ac.currentTime;
+    const s = ac.createBufferSource();
+    s.buffer = LY.bufs.scene;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.075, t + 0.40);
+    g.gain.setValueAtTime(0.075, t + 6.82);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 7.20);
+    s.connect(g);
+    g.connect(out);
+    s.start(t);
+    s.stop(t + 7.25);
+    LY.sceneSrc = s;
+    LY.sceneGain = g;
+    LY.duckBase = 0.30;
+    lyDuckTo(0.30, 0.8);
+  };
+  // 焼成シーン曲の停止（安全弁）
+  A.bakeSceneStop = function (fadeSec) {
+    if (!LY.sceneSrc || !ac) return;
+    const s = LY.sceneSrc, g = LY.sceneGain;
+    LY.sceneSrc = null;
+    LY.sceneGain = null;
+    try {
+      const t = ac.currentTime, d = fadeSec || 0.35;
+      g.gain.cancelScheduledValues(t);
+      g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      s.stop(t + d + 0.05);
+    } catch (e) { /* noop */ }
+  };
+  // BGM ダッキングの復帰
+  A.bgmRestore = function (sec) {
+    LY.duckBase = 1.0;
+    lyDuckTo(1.0, sec || 1.6);
+  };
+  // ガラスびんに宝石が落ちたときのカスケード
+  A.jarCascade = function () {
+    if (!ok() || !LY.bufs.sfx1) return;
+    const t = ac.currentTime;
+    if (t - LY.lastJar < 0.55) return;
+    LY.lastJar = t;
+    const s = ac.createBufferSource();
+    s.buffer = LY.bufs.sfx1;
+    s.playbackRate.value = 0.977 + Math.random() * 0.047;
+    const g = ac.createGain();
+    g.gain.value = 0.32;
+    s.connect(g);
+    g.connect(out);
+    s.start(t);
+    lyDuckPulse(0.55, 250);
+  };
+  // シャンデリアをなでたときのきらめきグリッサンド
+  A.swishSparkle = function () {
+    if (!ok() || !LY.bufs.sfx2) return;
+    const t = ac.currentTime;
+    if (t - LY.lastSpark < 0.9) return;
+    LY.lastSpark = t;
+    const s = ac.createBufferSource();
+    s.buffer = LY.bufs.sfx2;
+    const n = (G.Gems && G.Gems.gems) ? G.Gems.gems.length : 0;
+    s.playbackRate.value = 1.0 + Math.min(10, n) * 0.01;
+    const g = ac.createGain();
+    g.gain.value = 0.16;
+    s.connect(g);
+    g.connect(out);
+    s.start(t);
   };
 })();
