@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>えきの でんしゃ</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #cfe9fb; }
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: none; overscroll-behavior: none; }
+  #c { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; display: block; touch-action: none; outline: none; }
+  /* 読み込み中：文字なし。空と小さな電車が走るだけ */
+  #load { position: fixed; inset: 0; background: linear-gradient(#7cc0f2, #cfe9fb 60%, #9ccf7f 60%, #8cc46c); transition: opacity .8s ease; pointer-events: none; }
+  #load.hide { opacity: 0; }
+  #load .rail { position: absolute; left: 0; right: 0; top: 60%; height: 6px; margin-top: -3px; background: #8a8f96; }
+  #load .tr { position: absolute; top: 60%; margin-top: -58px; left: -140px; width: 120px; height: 46px; animation: run 3.2s linear infinite; }
+  #load .tr i { position: absolute; display: block; }
+  #load .b { left: 0; top: 0; width: 120px; height: 40px; border-radius: 10px 16px 6px 6px; background: #e8453c; }
+  #load .w { top: 8px; width: 20px; height: 14px; border-radius: 3px; background: #d9f0ff; }
+  #load .wh { top: 34px; width: 18px; height: 18px; border-radius: 50%; background: #333; }
+  @keyframes run { from { transform: translateX(0); } to { transform: translateX(calc(100vw + 160px)); } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="load"><div class="rail"></div><div class="tr"><i class="b"></i><i class="w" style="left:14px"></i><i class="w" style="left:44px"></i><i class="w" style="left:74px"></i><i class="wh" style="left:14px"></i><i class="wh" style="left:88px"></i></div></div>
+<script src="vendor/three-bundle.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
