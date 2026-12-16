@@ -383,6 +383,7 @@
     W.ring(nw.x, nw.y - W.shellR(nw.size) * 0.6, 10 * u, 90 * u, 1.0, 0.7);
     Q.sand.puff(nw.x, nw.y, 40 * u, 0.5, 0, 0);
     Q.audio.sparkle(5);
+    if (!W.bracing) Q.audio.playMoveSfx();
     // grow a bit into the roomy shell
     c.s = Math.min(Math.max(c.s, nw.size * 0.92), c.s + 0.06);
   }
@@ -566,6 +567,7 @@
           W.sparks(ap[0], ap[1] - 10 * u, 10, 24 * u);
           W.hearts(sh.x, sh.y - W.shellR(sh.size) * 1.7, 2);
           Q.audio.pon();
+          if (!cr._welcomed) { cr._welcomed = true; if (!W.bracing) Q.audio.playWelcomeSfx(); }
           W.homeCount = (W.homeCount || 0) + 1;
         }
         break;
