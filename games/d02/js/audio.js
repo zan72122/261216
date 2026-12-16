@@ -25,6 +25,7 @@ export function unlock() {
     // フォークの「さりさり」
     const r = loopNoise(3200, 0.9, 0, true);
     scratchG = r.g; scratchF = r.f;
+    lyInit();
   }
   if (ctx.state !== 'running') ctx.resume();
 }
@@ -107,6 +108,7 @@ export function trickle() {
 export function whoosh(down = true) {
   if (!ready()) return;
   const t = ctx.currentTime;
+  lyWhoosh(down);
   noise(t, 3.2, down ? 2400 : 300, 1.4, 0.07, 'bandpass', down ? 260 : 2200);
   const chord = down ? [261.63, 329.63, 392.0, 493.88] : [293.66, 369.99, 440.0, 587.33];
   chord.forEach((f, i) => {
@@ -147,4 +149,113 @@ export function update(dt, quiet) {
   if (!ready()) return;
   birdT -= dt;
   if (birdT <= 0) { if (!quiet) bird(); birdT = 10 + Math.random() * 16; }
+}
+
+// ---- Lyria 4 生成音源（追加レイヤー。既存の合成音は変更しない） ----
+let fileBus = null, bgmBus = null, sceneBus = null, sfxBus = null;
+const LY = { bufs: {}, mode: 'high', bgmSrc: null, sceneSrc: null, lastFlag: 0 };
+function lyInit() {
+  if (fileBus || !ctx) return;
+  fileBus = ctx.createGain(); fileBus.gain.value = 0.85; fileBus.connect(master);
+  bgmBus = ctx.createGain(); bgmBus.gain.value = 0.36; bgmBus.connect(fileBus);
+  sceneBus = ctx.createGain(); sceneBus.gain.value = 0.0001; sceneBus.connect(fileBus);
+  sfxBus = ctx.createGain(); sfxBus.gain.value = 1.0; sfxBus.connect(fileBus);
+  const load = (name, url) => {
+    fetch(url).then((r) => r.arrayBuffer()).then((ab) => ctx.decodeAudioData(ab))
+      .then((b) => {
+        LY.bufs[name] = b;
+        if (name === 'bgm') lyBgmStart();
+        if (name === 'scene' && LY.mode === 'low') lySceneStart();
+      }).catch(() => {});
+  };
+  load('bgm', 'audio/d02_bgm.mp3');
+  load('scene', 'audio/d02_scene.mp3');
+  load('sfx1', 'audio/d02_sfx1.mp3');
+  load('sfx2', 'audio/d02_sfx2.mp3');
+}
+function lyBgmStart() {
+  if (LY.bgmSrc || !LY.bufs.bgm || !ctx) return;
+  const s = ctx.createBufferSource();
+  s.buffer = LY.bufs.bgm;
+  s.loop = true;
+  s.loopStart = 16.30;
+  s.loopEnd = 97.30;
+  s.connect(bgmBus);
+  s.start(0, 0.15);
+  LY.bgmSrc = s;
+}
+function lySceneStart() {
+  if (LY.sceneSrc || !LY.bufs.scene || !ctx) return;
+  const s = ctx.createBufferSource();
+  s.buffer = LY.bufs.scene;
+  s.loop = true;
+  s.loopStart = 40.18;
+  s.loopEnd = LY.bufs.scene.duration;
+  s.connect(sceneBus);
+  s.start(0, 8.78);
+  LY.sceneSrc = s;
+}
+function lySceneStop() {
+  const s = LY.sceneSrc;
+  if (!s) return;
+  LY.sceneSrc = null;
+  try { s.stop(); } catch (e) { /* noop */ }
+}
+function lyWhoosh(down) {
+  if (!fileBus) return;
+  const t = ctx.currentTime;
+  if (down) {
+    LY.mode = 'toLow';
+    bgmBus.gain.setTargetAtTime(0.13, t, 1.1);
+    sceneBus.gain.setTargetAtTime(0.30, t, 0.9);
+    lySceneStart();
+    setTimeout(() => { if (LY.mode === 'toLow') LY.mode = 'low'; }, 3300);
+  } else {
+    LY.mode = 'toHigh';
+    bgmBus.gain.setTargetAtTime(0.36, t, 1.3);
+    sceneBus.gain.setTargetAtTime(0.0001, t, 0.5);
+    const s = LY.sceneSrc;
+    if (s) setTimeout(() => { if ((LY.mode === 'toHigh' || LY.mode === 'high') && LY.sceneSrc === s) lySceneStop(); }, 800);
+    setTimeout(() => { if (LY.mode === 'toHigh') LY.mode = 'high'; }, 3300);
+  }
+}
+export function setViewMode(mode) {
+  LY.mode = mode;
+  if (!fileBus || !ctx) return;
+  const t = ctx.currentTime;
+  bgmBus.gain.setTargetAtTime(mode === 'low' ? 0.13 : 0.36, t, 0.3);
+  if (mode === 'low') {
+    sceneBus.gain.setTargetAtTime(0.30, t, 0.3);
+    lySceneStart();
+  } else {
+    sceneBus.gain.setTargetAtTime(0.0001, t, 0.3);
+    lySceneStop();
+  }
+}
+export function collapsePhrase() {
+  if (!ready() || !LY.bufs.sfx1) return;
+  const t = ctx.currentTime;
+  const s = ctx.createBufferSource();
+  s.buffer = LY.bufs.sfx1;
+  s.connect(sfxBus);
+  s.start(t);
+  const g = bgmBus.gain;
+  const base = (LY.mode === 'low' || LY.mode === 'toLow') ? 0.13 : 0.36;
+  g.cancelScheduledValues(t);
+  g.setValueAtTime(Math.max(0.0001, g.value), t);
+  g.linearRampToValueAtTime(0.10, t + 0.05);
+  g.setValueAtTime(0.10, t + 0.35);
+  g.linearRampToValueAtTime(base, t + 0.35 + 1.1);
+}
+export function flagChime(lowness, built) {
+  if (!ready() || !LY.bufs.sfx2) return;
+  if (lowness <= 0.5) return;
+  const t = ctx.currentTime;
+  if (t - LY.lastFlag < 2.5) return;
+  LY.lastFlag = t;
+  const s = ctx.createBufferSource();
+  s.buffer = LY.bufs.sfx2;
+  s.playbackRate.value = 0.95 + 0.10 * (((built || 0) % 5) / 4);
+  s.connect(sfxBus);
+  s.start(t);
 }
