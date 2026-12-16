@@ -305,8 +305,11 @@
     if (t >= T.ding) play(q, 'ding', () => A.ding());
     if (t >= T.punch) play(q, 'punch', () => A.punch());
     if (t >= T.fly0) play(q, 'whoosh', () => A.swish(0.03));
+    if (t >= T.fly0) play(q, 'sceneOn', () => A.bakeSceneStart());
+    if (t >= T.off0 - 0.35) play(q, 'sceneOff', () => A.bakeSceneStop());
     if (t >= T.kira0 + 0.1) play(q, 'kira', () => A.kirarin());
     if (t >= T.hang0) play(q, 'whoosh2', () => A.swish(0.025));
+    if (t >= T.hang0) play(q, 'bgmUp', () => A.bgmRestore(1.6));
     // ぱちぱち
     if (t > T.shr0 && t < T.shr0 + (T.shr1 - T.shr0) * 0.75) {
       q.crackT -= dt;
