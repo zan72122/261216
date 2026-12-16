@@ -2,7 +2,7 @@
 // 音：すべて WebAudio で合成（外部ファイルなし）
 var Sound = (function () {
   var S = {};
-  var ctx = null, master, sfx, music, amb, revIn;
+  var ctx = null, master, sfx, music, amb, revIn, genDuck = null, bellBus = null;
   var started = false, stage = 0, muted = false;
   var nextBeat = 0, beat = 0, chordIdx = 0;
   var nextBird = 0, nextTrickle = 0, nextCricket = 0;
@@ -48,7 +48,9 @@ var Sound = (function () {
     var revOut = ctx.createGain(); revOut.gain.value = 0.32;
     revIn.connect(conv); conv.connect(revOut); revOut.connect(master);
     sfx = ctx.createGain(); sfx.gain.value = 0.9; sfx.connect(master);
-    music = ctx.createGain(); music.gain.value = 0.32; music.connect(master);
+    music = ctx.createGain(); music.gain.value = 0.32;
+    genDuck = ctx.createGain(); genDuck.gain.value = 1;
+    music.connect(genDuck); genDuck.connect(master);
     amb = ctx.createGain(); amb.gain.value = 0.0; amb.connect(master);
     noiseBuf = makeNoise(2.0, false);
     startWater();
@@ -67,8 +69,10 @@ var Sound = (function () {
       nextTrickle = ctx.currentTime + 1;
       nextCricket = ctx.currentTime + 1;
       amb.gain.setTargetAtTime(1.0, ctx.currentTime, 1.5);
+      S.startLyria();
     }
   };
+  S.setBellBus = function (node) { bellBus = node; };
   S.isRunning = function () { return !!ctx && ctx.state === 'running'; };
 
   // ---- 楽器 ----
@@ -99,7 +103,7 @@ var Sound = (function () {
     c.type = 'sine'; c.frequency.value = freq;
     m.type = 'sine'; m.frequency.value = freq * 3.5;
     mg.gain.setValueAtTime(freq * 1.2, t); mg.gain.exponentialRampToValueAtTime(1, t + dur * 0.8);
-    m.connect(mg); mg.connect(c.frequency); c.connect(g); g.connect(sfx);
+    m.connect(mg); mg.connect(c.frequency); c.connect(g); g.connect(bellBus || sfx);
     var w = ctx.createGain(); w.gain.value = wet === undefined ? 0.6 : wet; g.connect(w); w.connect(revIn);
     env(g, t, 0.003, vol, dur);
     c.start(t); m.start(t); c.stop(t + dur + 0.05); m.stop(t + dur + 0.05);
@@ -319,5 +323,57 @@ var Sound = (function () {
     pad([note(5), note(7), note(9), note(11)], t, 7, 0.12);
     for (var i = 0; i < 20; i++) bell(note(12 + (i * 3) % 13), t + 0.3 + i * 0.12, 0.04, 2.0, 0.9);
   };
+
+  // ---- Lyria 4 生成音源（追加レイヤー。生成音楽は常時BGMとして維持し、追加音源は行事のときだけ鳴る） ----
+  var LYR = { started: false, finGain: null, birdGain: null, duck: null, buf: {}, src: {} };
+  function lLoad(name, key) {
+    fetch('audio/' + name + '.mp3')
+      .then(function (r) { if (!r.ok) throw new Error(name); return r.arrayBuffer(); })
+      .then(function (ab) { return ctx.decodeAudioData(ab); })
+      .then(function (buf) { LYR.buf[key] = buf; })
+      .catch(function () {});
+  }
+  S.startLyria = function () {
+    if (LYR.started || !ctx) return;
+    LYR.started = true;
+    LYR.finGain = ctx.createGain(); LYR.finGain.gain.value = 0.100; LYR.finGain.connect(master);
+    var finWet = ctx.createGain(); finWet.gain.value = 0.35; LYR.finGain.connect(finWet); finWet.connect(revIn);
+    LYR.birdGain = ctx.createGain(); LYR.birdGain.gain.value = 0.112; LYR.birdGain.connect(master);
+    var birdWet = ctx.createGain(); birdWet.gain.value = 0.30; LYR.birdGain.connect(birdWet); birdWet.connect(revIn);
+    LYR.duck = ctx.createGain(); LYR.duck.gain.value = 0.126; LYR.duck.connect(master);
+    S.setBellBus(LYR.duck);
+    lLoad('r01_scene', 'scene');
+    lLoad('r01_sfx1', 'sfx1');
+    lLoad('r01_sfx2', 'sfx2');
+  };
+  function duckGen(mult, down, hold, up) {
+    if (!genDuck || !ctx) return;
+    var g = genDuck.gain, t = ctx.currentTime;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(mult, t + down);
+    g.setValueAtTime(mult, t + down + hold);
+    g.linearRampToValueAtTime(1, t + down + hold + up);
+  }
+  // フィナーレ専用曲（夜ステージ到達時）＋低音ロングトーン
+  S.playFinale = function () {
+    if (!ctx || !LYR.buf.scene || LYR.src.scene) return;
+    duckGen(0.28, 0.6, 11.5, 2.5);
+    var s = ctx.createBufferSource(); s.buffer = LYR.buf.scene; s.connect(LYR.finGain);
+    s.onended = function () { if (LYR.src.scene === s) LYR.src.scene = null; };
+    LYR.src.scene = s; s.start(ctx.currentTime + 0.05);
+    if (LYR.buf.sfx2) {
+      var s2 = ctx.createBufferSource(); s2.buffer = LYR.buf.sfx2; s2.connect(LYR.finGain);
+      s2.start(ctx.currentTime + 0.05 + 3.0);
+    }
+  };
+  // 夜明けの鳥の合唱（stage 0→1）
+  S.dawnBirds = function () {
+    if (!ctx || !LYR.buf.sfx1 || LYR.src.sfx1) return;
+    duckGen(0.35, 0.4, 3.0, 1.2);
+    var s = ctx.createBufferSource(); s.buffer = LYR.buf.sfx1; s.connect(LYR.birdGain);
+    s.onended = function () { if (LYR.src.sfx1 === s) LYR.src.sfx1 = null; };
+    LYR.src.sfx1 = s; s.start(ctx.currentTime + 0.05);
+  };
+  S.lyriaState = function () { return { started: LYR.started, genDuck: genDuck ? genDuck.gain.value : null, fin: LYR.finGain ? LYR.finGain.gain.value : null, bird: LYR.birdGain ? LYR.birdGain.gain.value : null }; };
   return S;
 })();
