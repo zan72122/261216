@@ -753,6 +753,7 @@
   // ---------------- loop ----------------
   function step(dt) {
     W.update(dt);
+    Q.audio.setNight(lightState(W.t).night);
     // tray wiggle invitation
     if (W.userPlaced === 0 && Math.random() < dt * 0.4) { const sl = Q.pick(W.tray); if (sl.sh) sl.wig = 1; }
     updateHint(dt);
