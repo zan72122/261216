@@ -59,10 +59,11 @@ const Snd = (() => {
     // iOS のロック解除用に無音を鳴らす
     const sb = ctx.createBufferSource(); sb.buffer = ctx.createBuffer(1, 1, sr); sb.connect(out); sb.start();
     ok = true;
+    startLyria();
     if (ctx.state !== 'running') { try { ctx.resume(); } catch (e) { /* noop */ } }
   }
 
-  function waves(land, swash, dt) {
+  function waves(land, swash, dt, tide) {
     if (!ok) return;
     surfEnv = Math.max(surfEnv * Math.exp(-dt / 2.4), land);
     const t = ctx.currentTime;
@@ -71,6 +72,85 @@ const Snd = (() => {
     surfG.gain.setTargetAtTime(0.06 + 0.17 * surfEnv, t, 0.25);
     surfF.frequency.setTargetAtTime(280 + 520 * surfEnv, t, 0.3);
     hissG.gain.setTargetAtTime(0.008 + 0.05 * swash, t, 0.3);
+    // Lyria BGM の潮位連動（満ち潮では控えめに）
+    if (L && tide !== undefined) {
+      const m = tide >= 0.80 ? 0.45 : tide >= 0.60 ? 0.70 : 1.0;
+      if (m !== tideMult) {
+        tideMult = m;
+        if (!L.islandDuck) L.bgmGain.gain.setTargetAtTime(bgmTarget(), t, 0.6);
+      }
+    }
+  }
+
+  // ---- Lyria 4 生成音源（追加レイヤー。既存の合成音は変更しない） ----
+  let L = null, bgmStarted = false, dryWanted = false, dryTimer = null, tideMult = 1;
+  function bgmTarget() { return (dryWanted ? 0.018 : 0.035) * tideMult; }
+  function lLoad(name) {
+    return fetch('audio/' + name + '.mp3')
+      .then((r) => { if (!r.ok) throw new Error(name); return r.arrayBuffer(); })
+      .then((ab) => ctx.decodeAudioData(ab));
+  }
+  function startLyria() {
+    if (bgmStarted || !ctx) return;
+    bgmStarted = true;
+    L = { islandDuck: false };
+    L.bgmGain = ctx.createGain(); L.bgmGain.gain.value = 0; L.bgmGain.connect(out);
+    L.sceneGain = ctx.createGain(); L.sceneGain.gain.value = 0; L.sceneGain.connect(out);
+    L.sfxGain = ctx.createGain(); L.sfxGain.gain.value = 0.178; L.sfxGain.connect(out);
+    lLoad('d07_bgm').then((buf) => {
+      L.bgmBuf = buf;
+      const s = ctx.createBufferSource();
+      s.buffer = buf; s.loop = true; s.loopStart = 0; s.loopEnd = 49.45;
+      s.connect(L.bgmGain); s.start(ctx.currentTime + 0.05); L.bgmSrc = s;
+      L.bgmGain.gain.setTargetAtTime(bgmTarget(), ctx.currentTime, 2.8);
+    }).catch(() => {});
+    lLoad('d07_scene').then((buf) => { L.sceneBuf = buf; if (dryWanted) applyDry(); }).catch(() => {});
+    lLoad('d07_sfx1').then((buf) => { L.sfxBuf = buf; }).catch(() => {});
+  }
+  function applyDry() {
+    if (!L) return;
+    const t = ctx.currentTime;
+    if (dryWanted) {
+      if (!L.sceneBuf || L.sceneSrc) return;
+      const s = ctx.createBufferSource();
+      s.buffer = L.sceneBuf; s.loop = true; s.loopStart = 0; s.loopEnd = L.sceneBuf.duration;
+      s.connect(L.sceneGain); s.start(t + 0.02); L.sceneSrc = s;
+      L.sceneGain.gain.setTargetAtTime(0.028, t, 0.90);
+      if (!L.islandDuck) L.bgmGain.gain.setTargetAtTime(bgmTarget(), t, 0.90);
+    } else {
+      L.sceneGain.gain.setTargetAtTime(0, t, 0.60);
+      const sc = L.sceneSrc; L.sceneSrc = null;
+      if (sc) setTimeout(() => { try { sc.stop(); } catch (e) {} }, 3200);
+      if (!L.islandDuck) L.bgmGain.gain.setTargetAtTime(bgmTarget(), t, 0.80);
+    }
+  }
+  function setDrying(on) {
+    if (!L || on === dryWanted) return;
+    dryWanted = on;
+    clearTimeout(dryTimer);
+    dryTimer = setTimeout(applyDry, 400);
+  }
+  function islandChord() {
+    if (!L || !L.sfxBuf) return;
+    const t = ctx.currentTime;
+    L.islandDuck = true;
+    L.bgmGain.gain.setTargetAtTime(0.012, t, 0.25);
+    L.sceneGain.gain.setTargetAtTime(0.010, t, 0.25);
+    setTimeout(() => {
+      if (!L) return;
+      L.islandDuck = false;
+      const tt = ctx.currentTime;
+      L.bgmGain.gain.setTargetAtTime(bgmTarget(), tt, 0.90);
+      L.sceneGain.gain.setTargetAtTime(dryWanted ? 0.028 : 0, tt, 0.90);
+    }, 3500);
+    const s = ctx.createBufferSource(); s.buffer = L.sfxBuf;
+    const eg = ctx.createGain();
+    eg.gain.setValueAtTime(0, t + 0.80);
+    eg.gain.linearRampToValueAtTime(1, t + 1.10);
+    eg.gain.setValueAtTime(1, t + 6.80);
+    eg.gain.linearRampToValueAtTime(0, t + 8.00);
+    s.connect(eg); eg.connect(L.sfxGain);
+    s.start(t + 0.80); s.stop(t + 8.05);
   }
 
   function tick(strength) {
@@ -127,5 +207,5 @@ const Snd = (() => {
     try { if (b) ctx.suspend(); else ctx.resume(); } catch (e) { /* noop */ }
   }
 
-  return { init, waves, tick, pour, pat, suspend, get ok() { return ok; } };
+  return { init, waves, tick, pour, pat, suspend, setDrying, islandChord, get ok() { return ok; }, get lyria() { return L ? { bgm: L.bgmGain.gain.value, scene: L.sceneGain.gain.value } : null; } };
 })();
