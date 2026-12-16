@@ -181,6 +181,160 @@ const SFX = {
 };
 
 // ====================================================================
+// Lyria 4 生成音源（追加レイヤー。既存の合成音は変更しない）
+// ====================================================================
+const BGM = (() => {
+  const LOOP_START = 15.20, LOOP_END = 71.30, XFADE = 1.2;
+  const bufs = {};
+  let nodes = null, wantStart = false, started = false;
+  let startCtxT = 0, lastInputCtxT = 0, cur = null, timer = null;
+  let nucCount = 0, soakCount = 0, lastSoakT = -99, lastPondT = -99, duckGen = 0;
+  const layers = [];
+  let sceneStartCtxT = 0;
+  const NPT = 33;
+  const cosCurve = new Float32Array(NPT), sinCurve = new Float32Array(NPT);
+  for (let i = 0; i < NPT; i++) { const p = (i / (NPT - 1)) * Math.PI / 2; cosCurve[i] = Math.cos(p); sinCurve[i] = Math.sin(p); }
+
+  function ensure() {
+    if (nodes || !AU.ctx) return nodes;
+    const ac = AU.ctx;
+    const bgmBus = ac.createGain(); bgmBus.gain.value = 0.20; bgmBus.connect(AU.master);
+    const duck = ac.createGain(); duck.gain.value = 1.0; duck.connect(bgmBus);
+    const sceneBus = ac.createGain(); sceneBus.gain.value = 0.16; sceneBus.connect(AU.master);
+    const sfxBus = ac.createGain(); sfxBus.gain.value = 0.90; sfxBus.connect(AU.master);
+    nodes = { bgmBus, duck, sceneBus, sfxBus };
+    const load = (name, url) => {
+      fetch(url).then((r) => r.arrayBuffer()).then((ab) => ac.decodeAudioData(ab))
+        .then((b) => { bufs[name] = b; if (name === 'bgm' && wantStart) startLoop(); }).catch(() => {});
+    };
+    load('bgm', 'audio/d04_bgm.mp3'); load('scene', 'audio/d04_scene.mp3');
+    load('sfx1', 'audio/d04_sfx1.mp3'); load('sfx2', 'audio/d04_sfx2.mp3');
+    return nodes;
+  }
+  function playSegment(offset, when) {
+    const ac = AU.ctx;
+    const s = ac.createBufferSource(); s.buffer = bufs.bgm;
+    const g = ac.createGain(); g.gain.value = 0.0001;
+    s.connect(g); g.connect(nodes.duck);
+    s.start(when, offset, (LOOP_END - offset) + 0.1);
+    return { src: s, gain: g, endCtxT: when + (LOOP_END - offset) };
+  }
+  function startLoop() {
+    if (started || !bufs.bgm || !nodes) return;
+    started = true;
+    const t = AU.ctx.currentTime;
+    startCtxT = t; lastInputCtxT = t;
+    cur = playSegment(0, t);
+    cur.gain.gain.setValueAtTime(0.0001, t);
+    cur.gain.gain.exponentialRampToValueAtTime(1.0, t + XFADE);
+    if (!timer) timer = setInterval(tick, 200);
+  }
+  function tick() {
+    if (!started || !cur || !AU.ctx) return;
+    const t = AU.ctx.currentTime;
+    if (t - lastInputCtxT > 45 || t - startCtxT > 1800) { stopAll(); return; }
+    if (cur.endCtxT - t <= XFADE + 0.1) {
+      const x = cur.endCtxT - XFADE;
+      const nxt = playSegment(LOOP_START, x);
+      nxt.gain.gain.setValueCurveAtTime(sinCurve, x, XFADE);
+      cur.gain.gain.cancelScheduledValues(x);
+      cur.gain.gain.setValueCurveAtTime(cosCurve, x, XFADE);
+      try { cur.src.stop(cur.endCtxT + 0.2); } catch (e) { /* noop */ }
+      cur = nxt;
+    }
+  }
+  function stopAll() {
+    if (!nodes || !AU.ctx) return;
+    const t = AU.ctx.currentTime;
+    for (const bus of [nodes.bgmBus, nodes.sceneBus]) {
+      bus.gain.cancelScheduledValues(t);
+      bus.gain.setValueAtTime(Math.max(0.0001, bus.gain.value), t);
+      bus.gain.linearRampToValueAtTime(0.0001, t + 6);
+    }
+    const oldCur = cur, oldLayers = layers.slice();
+    cur = null; layers.length = 0; started = false; wantStart = false;
+    nucCount = 0; soakCount = 0; sceneStartCtxT = 0;
+    if (timer) { clearInterval(timer); timer = null; }
+    setTimeout(() => {
+      if (oldCur) try { oldCur.src.stop(); } catch (e) { /* noop */ }
+      for (const L of oldLayers) try { L.src.stop(); } catch (e) { /* noop */ }
+      if (nodes) { nodes.bgmBus.gain.value = 0.20; nodes.sceneBus.gain.value = 0.16; }
+    }, 6500);
+  }
+  function duckTo(level, attack, hold, release) {
+    if (!nodes || !AU.ctx) return;
+    const g = nodes.duck.gain, t = AU.ctx.currentTime, gen = ++duckGen;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(Math.max(0.0001, g.value), t);
+    g.exponentialRampToValueAtTime(Math.max(0.0001, level), t + attack);
+    if (hold != null) setTimeout(() => {
+      if (gen !== duckGen || !nodes) return;
+      const t2 = AU.ctx.currentTime;
+      g.cancelScheduledValues(t2);
+      g.setValueAtTime(Math.max(0.0001, g.value), t2);
+      g.exponentialRampToValueAtTime(1.0, t2 + (release || 1.0));
+    }, (attack + hold) * 1000);
+  }
+  function startLayer(gainVal) {
+    if (!bufs.scene || !nodes) return;
+    const ac = AU.ctx;
+    const s = ac.createBufferSource(); s.buffer = bufs.scene; s.loop = true;
+    const g = ac.createGain(); g.gain.value = gainVal;
+    s.connect(g); g.connect(nodes.sceneBus);
+    if (!layers.length) { sceneStartCtxT = ac.currentTime; s.start(0, 0); }
+    else s.start(0, (ac.currentTime - sceneStartCtxT) % bufs.scene.duration);
+    layers.push({ src: s, gain: g });
+  }
+  return {
+    start() {
+      ensure();
+      wantStart = true;
+      if (bufs.bgm && nodes) startLoop();
+      else if (started && !timer) timer = setInterval(tick, 200);
+    },
+    noteInput() { if (AU.ctx) lastInputCtxT = AU.ctx.currentTime; },
+    setHidden(h) {
+      if (!AU.ctx) return;
+      if (h) { if (AU.ctx.state === 'running') AU.ctx.suspend(); }
+      else if (AU.ctx.state === 'suspended') AU.ctx.resume();
+    },
+    onSoak(c) {
+      if (!nodes || !bufs.sfx2 || !AU.ctx) return;
+      const t = AU.ctx.currentTime;
+      if (c.soundCooled) return;
+      if (t - lastSoakT < 6) return;
+      c.soundCooled = true; lastSoakT = t; soakCount++;
+      const play = (buf, off, dur) => {
+        const s = AU.ctx.createBufferSource(); s.buffer = buf;
+        s.connect(nodes.sfxBus); s.start(t, off, dur);
+      };
+      if (soakCount === 1) play(bufs.sfx2, 0, 1.90);
+      else if (soakCount === 2) play(bufs.sfx2, 0, 4.57);
+      else { play(bufs.sfx2, 0, 4.57); if (bufs.sfx1) play(bufs.sfx1, 0, 3.60); }
+      duckTo(0.55, 0.25, 2.8, 1.4);
+    },
+    pondSplash() {
+      if (!nodes || !bufs.sfx2 || !AU.ctx) return;
+      const t = AU.ctx.currentTime;
+      if (t - lastPondT < 2.5) return;
+      lastPondT = t;
+      const s = AU.ctx.createBufferSource(); s.buffer = bufs.sfx2;
+      const g = AU.ctx.createGain(); g.gain.value = 0.8;
+      s.connect(g); g.connect(nodes.sfxBus);
+      s.start(t, 1.97, 2.60);
+      duckTo(0.60, 0.15, 1.6, 1.0);
+    },
+    nucleate() {
+      if (!nodes) return;
+      nucCount++;
+      if (nucCount === 3) startLayer(0.30);
+      else if (nucCount === 5) startLayer(0.55);
+      else if (nucCount === 8) startLayer(1.00);
+    },
+  };
+})();
+
+// ====================================================================
 // 世界の配置
 // ====================================================================
 const DRINKS = [
@@ -305,6 +459,7 @@ class Cube {
     this.dirty = true; this.soft = 0; this.dipD = null; this.drink = null; this.pointer = null;
     this.born = simT; this.slumpAt = 0; this.lastDrip = 0; this.frame = (Math.random() * 4) | 0;
     this.tipSY = 0; this.tipX = 0; this.lastStreak = 0; this.bounced = false; this.alpha = 1;
+    this.soundCooled = false;
     this.updateAtlas();
   }
   setQ(q) { this.q = q; qmat(q, this.R); }
@@ -450,6 +605,7 @@ function soakStep(c, grav) {
   }
 }
 function findSources(c, d) {
+  const prevLen = c.src.length;
   c.src.length = 0;
   if (!d) return;
   const R = c.R, h = c.size / 2, lim = d.level;
@@ -460,6 +616,7 @@ function findSources(c, d) {
   }
   cand.sort((a, b) => a[0] - b[0]);
   for (let k = 0; k < Math.min(6, cand.length); k++) c.src.push({ i: cand[k][1], c: d.stain, ch: d.chroma });
+  if (prevLen === 0 && c.src.length > 0) BGM.onSoak(c);
 }
 function voxWorld(c, i) {
   const R = c.R, h = c.size / 2;
@@ -506,6 +663,7 @@ function crumbleCube(c, where) {
     heaps.push({ x: c.X, Y: c.Y, col: avg, t0: simT, n: 0 });
   }
   SFX.crumble();
+  if (where === 'pond') BGM.pondSplash();
   c.state = 'gone';
   const k = cubes.indexOf(c); if (k >= 0) cubes.splice(k, 1);
   if (c.drink && c.drink.perch === c) c.drink.perch = null;
@@ -799,6 +957,7 @@ function nucleate(force, at) {
     insertSorted(crystals, cr);
     if (firstCrystalT < 0) firstCrystalT = simT;
     SFX.chime();
+    if (!force) BGM.nucleate();
     return true;
   }
   return false;
@@ -1946,6 +2105,7 @@ function update(dt) {
   plateTop.drop = Math.max(0, plateTop.drop - dt * 3);
   // しばらくさわらないと お皿の角砂糖が ちょっと ゆれる
   if (simT - lastInput > 8 && pointers.size === 0) {
+    BGM.start();
     idleWiggle += dt;
     if (idleWiggle > 6) { idleWiggle = 0; plateTop.wig = 1; }
     const busy = cubes.some(c => c.state === 'perch' || c.state === 'hop' || c.state === 'tumble' || c.state === 'held');
@@ -2135,6 +2295,7 @@ function render() {
 function onDown(e) {
   e.preventDefault();
   audioInit();
+  BGM.start(); BGM.noteInput();
   lastInput = simT; idleWiggle = 0;
   try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
   const v = toV(e);
@@ -2164,6 +2325,7 @@ function onMove(e) {
   e.preventDefault();
   const v = toV(e); p.x = v.x; p.y = v.y;
   lastInput = simT;
+  BGM.noteInput();
   if (p.pending) {
     const dx = p.x - p.sx, dy = p.y - p.sy;
     if (dx * dx + dy * dy > 16 * 16) {
@@ -2259,6 +2421,7 @@ function frame(ts) {
 }
 requestAnimationFrame(frame);
 document.addEventListener('visibilitychange', () => { last = performance.now(); });
+document.addEventListener('visibilitychange', () => BGM.setHidden(document.hidden));
 
 // テスト用の のぞき窓
 window.__d04 = {
