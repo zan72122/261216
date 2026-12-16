@@ -467,6 +467,7 @@
     document.addEventListener(ev, stop, { passive: false });
   }
   document.addEventListener('touchend', () => SND.init(), { passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) SND.suspend(); else SND.resume(); });
 
   // ---------- 時間の流れ ----------
   function slotPos(i) { return [SLOT_X0 + i * SLOT_DX, L.shelfTop, SHELF_Z]; }
@@ -488,7 +489,7 @@
           loaf.cy = 2.6 * (1 - easeIn(x));
           loaf.sv = 1.12; loaf.sh = 0.94;
         } else {
-          if (!S.plopped) { S.plopped = true; SND.plop(); flourPuff(loaf.cx, loaf.cz, 46, 1.6); }
+          if (!S.plopped) { S.plopped = true; SND.plop(); SND.startBgm(); flourPuff(loaf.cx, loaf.cz, 46, 1.6); }
           loaf.cy = 0;
           const x = t - 0.38;
           const wob = Math.exp(-x * 5.5) * Math.cos(x * 13);
@@ -529,6 +530,8 @@
           S.phase = 'crack'; S.pt = 0;
           S.sizeAtCrack = [loaf.sh, loaf.sv];
           S.bakeAtCrack = loaf.bake;
+          SND.duckBgm(0.56, 0.05);
+          setTimeout(() => SND.duckBgm(1.0, 0.8), 2900);
           SND.crack();
         }
         break;
@@ -594,6 +597,7 @@
         if (ev.type === 'spring') SND.spring(ev.depth);
         else if (ev.type === 'deep') SND.deep();
         else if (ev.type === 'pop') SND.pop();
+        else if (ev.type === 'butter') { if (S.phase !== 'crack') SND.butter(); }
       }
       S.loaf.events.length = 0;
       // 生地のすそから台へ垂れたバター → 台に油じみ
@@ -643,6 +647,8 @@
   }
 
   function startMove() {
+    if (S.shelf.length >= 3) SND.promoteToShopBgm();
+    else SND.newDough();
     const loaf = S.loaf;
     S.phase = 'move'; S.pt = 0;
     S.moving = { from: [loaf.cx, 0, loaf.cz], sh: loaf.sh, sv: loaf.sv, rot: loaf.rot };
