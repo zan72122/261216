@@ -563,6 +563,7 @@
       if (Math.hypot(dx, dy) < c.R + 40 && dy < 0) sim.addVel(i, Math.sign(dx || 1) * (60 + rand() * 80), -(60 + rand() * 90));
     }
     audio.pop(panOf(b.x + BOX.ix));
+    c._motif = 0; audio.setEventDuck(0.28, 0.15);
     // 縁のみんなが見る
     for (const k of critters) if (k.state === 'rim') k.lookTX = clamp((b.x + BOX.ix - k.x) / 300, -1, 1);
   }
@@ -581,6 +582,7 @@
     c.t += dt;
     const t = c.t;
     c.headUp = t < 0.35 ? 0 : ease.outBack(clamp((t - 0.35) / 0.5, 0, 1));
+    if (t > 0.35 && !c._motif) { c._motif = 1; audio.critterMotif(c.key, panOf(c.body.x + BOX.ix)); }
     if (t > 0.95 && !c._chirped) { c._chirped = 1; c.eyeOpen = 1; c.earV = 7; audio.chirp(c.A.voice, panOf(c.body.x + BOX.ix)); }
     if (t > 1.3 && t < 1.9) c.lookTX = -0.9; else if (t >= 1.9 && t < 2.5) c.lookTX = 0.9; else if (t >= 2.5) c.lookTX = 0;
     c.headRot = Math.sin(t * 3.2) * 0.08 * clamp(t - 1.2, 0, 1);
@@ -590,6 +592,7 @@
 
   function startJump(c) {
     c._chirped = 0;
+    c._motif = 0;
     const b = c.body;
     const sx = b.x + BOX.ix, sy = b.y + BOX.iy; // 実の中心（枠座標）
     let slot = freeSlotNear(sx);
@@ -637,6 +640,7 @@
       if (critters.every((k) => k.state === 'rim')) {
         c.celebrateAfter = true;
       }
+      if (!c.celebrateAfter) audio.setEventDuck(1.0, 1.2);
     }
   }
 
@@ -680,7 +684,7 @@
       c.headDY = -3 * Math.sin(k * Math.PI) * (t < 3.45 ? 1 : 1.6);
       c.headRot = -0.08 * Math.sin(k * Math.PI);
       c.mouth = 0.5;
-      if (!a.pre1 && t > 3.02) { a.pre1 = 1; audio.sneezePre(c.A.voice, panOf(c.x)); }
+      if (!a.pre1 && t > 3.02) { a.pre1 = 1; audio.sneezePre(c.A.voice, panOf(c.x)); audio.setEventDuck(0.50, 0.20); }
       if (!a.pre2 && t > 3.47) { a.pre2 = 1; audio.sneezePre(c.A.voice * 1.06, panOf(c.x)); }
       c.eyeOpen = 0.55;
     } else if (!a.done) {
@@ -695,6 +699,7 @@
     } else {
       if (t > 4.3) c.headRot *= Math.exp(-dt * 6), c.headDY *= Math.exp(-dt * 6);
       if (t > 4.6) { c.eyeOpen = 1; c.mouth = 0; }
+      if (t > 4.6 && !a._duckOff) { a._duckOff = 1; audio.setEventDuck(1.0, 1.0); }
       if (t > 4.9 && !a.blink) { a.blink = 1; c.blinkT = 0; }
       if (t > 5.6) { c.action = null; release(); rimEventsSinceLand++; c.lookY = 0; nextEventT = time + 9 + rand() * 6; }
     }
@@ -767,6 +772,7 @@
       c.body = b; c.fall = null; c.rot = 0;
       c.state = 'splash'; c.t = 0; c.headUp = 0.0; c.dizzy = 1; c.eyeOpen = 0; c.sleep = 0;
       audio.splash(panOf(x));
+      c._duckOff = 0; audio.setEventDuck(0.54, 0.08);
       box.vy += 60;
     }
   }
@@ -777,6 +783,7 @@
     c.headRot = Math.sin(t * 9) * 0.12 * c.dizzy;
     if (t > 0.9) { c.dizzy = Math.max(0, c.dizzy - dt * 1.5); c.eyeOpen = 1; }
     if (t > 1.0 && !c._gig) { c._gig = 1; audio.giggle(c.A.voice, panOf(c.body.x + BOX.ix)); c.earV = 6; }
+    if (t > 1.2 && !c._duckOff) { c._duckOff = 1; audio.setEventDuck(1.0, 1.0); }
     if (t > 2.2) {
       c._gig = 0;
       c.state = 'dig'; c.t = 0;
@@ -820,6 +827,7 @@
   function startCelebrate() {
     busy = 'celebrate';
     celebrate = { t: 0, i: 0 };
+    audio.playCelebrate();
   }
   function updateCelebrate(dt) {
     celebrate.t += dt;
