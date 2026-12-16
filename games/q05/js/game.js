@@ -333,6 +333,7 @@
     foam(b.x, b.y, r0 * 1.2, 0.5);
     splashDrops(b.x, b.y, 16, r0, bombHue(b, 0), 0.5);
     Snd.plop(1);
+    if (S.phase !== 'bloom') Snd.playLandSfx();
   }
   function bombHue(b, t) {
     const pal = b.pal;
@@ -469,6 +470,7 @@
     const L = LAY;
     const x = b.x, y = b.y, r = b.r;
     Snd.crack();
+    if (S.phase !== 'clear') Snd.playSplitSfx();
     setTimeout(() => Snd.twinkle(5, 76), 120);
     S.cracks++;
     // かけら
@@ -823,7 +825,7 @@
         const p = randomInPlay(0.7);
         spawnBubble(p.x, p.y, rnd(40, 80) * L.r0 / 34, rnd(3, 5), rnd(3, 6), rnd(0, 360));
       }
-      if (bt > 9) S.phase = 'bath';
+      if (bt > 9) { S.phase = 'bath'; Snd.startBathScene(); }
     } else if (S.phase === 'bath') {
       if (glOK) { Water.params.foamDecay = 0.035; Water.params.dyeDecay = 0.02; }
       S.milk = 0.80 + 0.05 * Math.sin(S.T * 0.11);
