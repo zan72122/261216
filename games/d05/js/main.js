@@ -39,6 +39,7 @@
     nextSide: 1,
     items: [],
     itemSeq: 0,
+    jewelSoundDone: false,
     lastItemT: -100,
     leaves: [],
     nextLeaf: 14,
@@ -230,12 +231,12 @@
     const dayT = Math.max(0, t - G.sunriseAt);
     // 雲がときどき日をかくす（その間に霜がまた育つ）
     if (G.nextCloud === 1e9 && sr >= 1) G.nextCloud = t + 75;
-    if (t >= G.nextCloud && G.cloudStart < 0) { G.cloudStart = t; }
+    if (t >= G.nextCloud && G.cloudStart < 0) { G.cloudStart = t; A.playCloudCool(); }
     if (G.cloudStart >= 0) {
       const ct = t - G.cloudStart;
       const dur = 24;
       G.cloud = 0.78 * smoothstep(0, 5, ct) * (1 - smoothstep(dur - 6, dur, ct));
-      if (ct > dur) { G.cloudStart = -1; G.cloud = 0; G.nextCloud = t + 55 + R() * 35; }
+      if (ct > dur) { G.cloudStart = -1; G.cloud = 0; G.nextCloud = t + 55 + R() * 35; if (jewels.length >= 25) A.playJewelShimmer(); }
     }
     const cloud = G.cloud;
     const elev = (14 + 9 * (1 - Math.exp(-dayT / 240))) * DEG;
@@ -442,6 +443,10 @@
     } else return;
     spawnItem(KINDS[G.itemSeq % KINDS.length], x, z);
     G.itemSeq++;
+    if ((G.itemSeq === 3 || G.itemSeq === 12) && env.cloud < 0.2) {
+      const delay = G.itemSeq === 3 ? 650 : 500;
+      setTimeout(() => A.playScenePhrase(), delay);
+    }
     G.lastItemT = G.t;
   }
 
@@ -515,6 +520,7 @@
     updateParts(dt);
     updateBeads(dt);
     updateJewels(dt);
+    if (!G.jewelSoundDone && jewels.length >= 25) { G.jewelSoundDone = true; A.playJewelShimmer(); }
     itemsDirector();
     updateItems(dt);
     leafDirector(dt);
