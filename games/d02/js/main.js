@@ -43,6 +43,7 @@ const hooks = {};
 
 B.init(scene, {
   crumble: () => { if (Math.random() < 0.6) A.trickle(); },
+  collapse: () => A.collapsePhrase(),
 });
 PT.init(scene, B.colliders);
 C.init(scene, {
@@ -58,7 +59,7 @@ IT.init(scene);
 let lastPlaceSnd = 0;
 AN.init(scene, {
   drop: () => { if (D.t - lastPlaceSnd > 5 && CAM.state.lowness > 0.5) { A.place(); lastPlaceSnd = D.t; } },
-  flag: () => { if (D.t - lastPlaceSnd > 2) { A.place(); lastPlaceSnd = D.t; } },
+  flag: () => { if (D.t - lastPlaceSnd > 2) { A.place(); lastPlaceSnd = D.t; } A.flagChime(CAM.state.lowness, D.built); },
 });
 hooks.tapAnt = (x, y) => {
   const a = AN.pick(camera, x, y, window.innerWidth, window.innerHeight, CAM.state.lowness > 0.5 ? 90 : 38);
@@ -139,6 +140,7 @@ function pickBuilding(x, y) {
 function onDown(e) {
   if (e.preventDefault) e.preventDefault();
   A.unlock();
+  A.setViewMode(CAM.state.mode);
   D.lastInput = D.t; D.firstInput = true;
   if (gesture) return;
   const x = e.clientX, y = e.clientY;
