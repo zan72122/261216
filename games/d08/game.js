@@ -401,6 +401,7 @@ const Snd = {
       const o = ctx.createOscillator(), g0 = ctx.createGain(); g0.gain.value = 0; o.connect(g0); g0.connect(out); o.start(); o.stop(ctx.currentTime + 0.05);
       if (ctx.state !== 'running') ctx.resume();
       this.ok = true;
+      this.startBgm();
     } catch (e) { this.ctx = null; }
   },
   now() { return this.ctx ? this.ctx.currentTime : 0; },
@@ -486,6 +487,81 @@ const Snd = {
   pon() { this.tone(740, this.now(), 0.14, 0.05, 'sine', 370); },
   ding() { this.bell(1319, this.now(), 0.5, 0.04); },
   setHum(v) { if (this.humGain) this.humGain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.1); },
+  // ---- Lyria 4 生成音源（追加レイヤー。既存の合成音は変更しない） ----
+  bgmBase: 0.100, bgmGainNode: null, sceneGainNode: null, sfx1GainNode: null, sfx2GainNode: null,
+  bgmBuf: null, sceneBuf: null, sfx1Buf: null, sfx2Buf: null, postSrc: null, bgmStarted: false,
+  _load(name, key) {
+    fetch('audio/' + name + '.mp3')
+      .then((r) => { if (!r.ok) throw new Error(name); return r.arrayBuffer(); })
+      .then((ab) => this.ctx.decodeAudioData(ab))
+      .then((buf) => { this[key] = buf; })
+      .catch(() => {});
+  },
+  startBgm() {
+    if (this.bgmStarted || !this.ctx) return;
+    this.bgmStarted = true;
+    const mk = (v) => { const g = this.ctx.createGain(); g.gain.value = v; g.connect(this.out); return g; };
+    this.bgmGainNode = mk(0);
+    this.sceneGainNode = mk(this.bgmBase);
+    this.sfx1GainNode = mk(0.112);
+    this.sfx2GainNode = mk(0.126);
+    fetch('audio/d08_bgm.mp3')
+      .then((r) => { if (!r.ok) throw new Error('bgm'); return r.arrayBuffer(); })
+      .then((ab) => this.ctx.decodeAudioData(ab))
+      .then((buf) => {
+        this.bgmBuf = buf;
+        const s = this.ctx.createBufferSource();
+        s.buffer = buf; s.loop = true; s.loopStart = 0; s.loopEnd = 73.25;
+        s.connect(this.bgmGainNode); s.start(this.ctx.currentTime + 0.05);
+        this.bgmGainNode.gain.setTargetAtTime(this.bgmBase, this.ctx.currentTime, 2.2);
+      })
+      .catch(() => {});
+    this._load('d08_scene', 'sceneBuf');
+    this._load('d08_sfx1', 'sfx1Buf');
+    this._load('d08_sfx2', 'sfx2Buf');
+  },
+  duckBgm(mult, down, hold, up, rest) {
+    if (!this.bgmGainNode || !this.ctx) return;
+    const g = this.bgmGainNode.gain, t = this.ctx.currentTime, base = this.bgmBase;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(base * mult, t + (down || 0.2));
+    const tHold = t + (down || 0.2) + (hold || 0);
+    g.setValueAtTime(base * mult, tHold);
+    g.linearRampToValueAtTime(base * (rest === undefined ? 1 : rest), tHold + (up || 1.5));
+  },
+  playPostlude() {
+    if (!this.ctx || !this.sceneBuf || this.postSrc) return;
+    const g = this.sceneGainNode.gain, t = this.ctx.currentTime;
+    g.cancelScheduledValues(t); g.setValueAtTime(this.bgmBase, t);
+    this.duckBgm(0.15, 0.8, 9.5, 2.5, 1.0);
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.sceneBuf; s.connect(this.sceneGainNode);
+    s.onended = () => { if (this.postSrc === s) this.postSrc = null; };
+    this.postSrc = s; s.start(t + 0.02);
+  },
+  stopPostlude(fadeSec) {
+    if (!this.postSrc || !this.ctx) return;
+    const s = this.postSrc; this.postSrc = null;
+    const f = fadeSec || 0.35;
+    const g = this.sceneGainNode.gain, t = this.ctx.currentTime;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(0, t + f);
+    try { s.stop(t + f + 0.05); } catch (e) {}
+    setTimeout(() => { if (this.sceneGainNode && !this.postSrc) this.sceneGainNode.gain.value = this.bgmBase; }, (f + 0.2) * 1000);
+  },
+  catStretch() {
+    if (!this.ctx || !this.sfx1Buf) return;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.sfx1Buf; s.connect(this.sfx1GainNode);
+    s.start(this.ctx.currentTime + 0.01);
+  },
+  birdFlap() {
+    if (!this.ctx || !this.sfx2Buf) return;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.sfx2Buf; s.connect(this.sfx2GainNode);
+    s.start(this.ctx.currentTime + 0.01);
+  },
 };
 
 // ================================================================ GLB 読み込み失敗時のフォールバック（gen_scene.py と同じ配置の基本図形）
@@ -982,7 +1058,7 @@ function updateCat(dt, t) {
 }
 function tapCat() {
   cat.awake = 3.2; cat.stretch = 1.6;
-  if (cat.meowCd <= 0) { Snd.meow(); cat.meowCd = 1.2; }
+  if (cat.meowCd <= 0) { Snd.meow(); Snd.catStretch(); Snd.duckBgm(0.55, 0.10, 1.2, 1.2); cat.meowCd = 1.2; }
 }
 
 // ---------------------------------------------------------------- 鳥
@@ -1431,16 +1507,16 @@ function updatePassengers(dt, t) {
 const ex = { phase: 'alight', t: 0, idle: 0 };
 function setTrainState(s) {
   train.state = s; train.t = 0;
-  if (s === 'opening') { W.doors.forEach((d) => (d.target = 1)); Snd.doorChime(); setTimeout(() => Snd.pshh(), 250); }
+  if (s === 'opening') { W.doors.forEach((d) => (d.target = 1)); Snd.doorChime(); Snd.duckBgm(0.45, 0.15, 1.0, 1.0); Snd.stopPostlude(0.35); setTimeout(() => Snd.pshh(), 250); }
   else if (s === 'exchange') {
     ex.phase = 'alight'; ex.t = 0; ex.idle = 0;
     W.doors.forEach((d) => { d.riders = d.slots.filter((sl) => sl.owner).map((sl) => sl.owner); });
-  } else if (s === 'melody') { Snd.melody(); }
-  else if (s === 'closing') { Snd.doorChime(); setTimeout(() => Snd.pshh(), 200); W.doors.forEach((d) => (d.target = 0)); }
+  } else if (s === 'melody') { Snd.melody(); Snd.duckBgm(0.18, 0.20, 6.8, 1.8, 0.65); }
+  else if (s === 'closing') { Snd.doorChime(); Snd.duckBgm(0.45, 0.15, 1.0, 1.0); setTimeout(() => Snd.pshh(), 200); W.doors.forEach((d) => (d.target = 0)); }
   else if (s === 'signal') { W.signal.target = 1; Snd.ding(); }
-  else if (s === 'departing') { Snd.horn(false); train.v = 0; train.clackD = 0; }
-  else if (s === 'arriving') { train.x = 52; train.v = VMAX; train.hornDone = false; }
-  else if (s === 'stopped') { train.idleT = 0; train.autoDelay = 16; train.v = 0; Snd.pshh(); }
+  else if (s === 'departing') { Snd.horn(false); train.v = 0; train.clackD = 0; train.postludeDone = false; }
+  else if (s === 'arriving') { train.x = 52; train.v = VMAX; train.hornDone = false; Snd.stopPostlude(0.35); }
+  else if (s === 'stopped') { train.idleT = 0; train.autoDelay = 16; train.v = 0; Snd.pshh(); Snd.duckBgm(0.45, 0.15, 1.0, 1.0); }
 }
 function startCycle() {
   if (train.state !== 'stopped') return false;
@@ -1483,6 +1559,7 @@ function updateTrain(dt, t) {
   } else if (st === 'departing') {
     train.v = Math.min(VMAX, train.v + ACC * dt);
     train.x -= train.v * dt;
+    if (!train.postludeDone && train.x < -22) { train.postludeDone = true; Snd.playPostlude(); }
     if (train.x < -14 && W.signal.target === 1) W.signal.target = 0;
     if (train.x < -52) setTrainState('away');
   } else if (st === 'away') {
@@ -1493,7 +1570,7 @@ function updateTrain(dt, t) {
     if (s > 0.001) v = Math.max(v, 0.18);
     train.v = v;
     train.x -= v * dt;
-    if (!train.hornDone && train.x < 34) { train.hornDone = true; Snd.horn(true); }
+    if (!train.hornDone && train.x < 34) { train.hornDone = true; Snd.horn(true); Snd.duckBgm(0.45, 0.15, 1.0, 1.0); }
     if (train.x <= 0) { train.x = 0; setTrainState('stopped'); }
   }
   // ドア
@@ -1614,6 +1691,7 @@ function updateBird(b, dt, t) {
 }
 function tapBird(b) {
   Snd.chirp();
+  Snd.birdFlap();
   if (b.mode === 'perch') b.scare = true;
   else { b.loop = 1; b.burst = 1.2; }
 }
