@@ -22,6 +22,7 @@
         const d = A.noise.getChannelData(0);
         for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
         setupLoops();
+        initMusic();
         // iOS の無音解除
         const b = A.ctx.createBuffer(1, 1, 22050);
         const s = A.ctx.createBufferSource();
@@ -91,6 +92,15 @@
     A.tension.og.gain.setTargetAtTime(tv, t, 0.08);
     A.tension.o.frequency.setTargetAtTime(520 + dome * 520, t, 0.1);
     A.tension.vib.frequency.setTargetAtTime(7 + dome * 10, t, 0.1);
+    // Lyria 追加音源: 注ぎ・ドーム緊張に連動した連続ダッキング
+    if (M.ready && M.duckPour) {
+      let target = 1, tauA = 0.027, tauR = 0.20;
+      if (rate > 0.02 && dome > 0.02) { target = 0.25; tauA = 0.020; tauR = 0.23; }
+      else if (rate > 0.02) { target = 0.45; tauA = 0.027; tauR = 0.20; }
+      const cur = M.duckPour.gain.value;
+      if (Math.abs(target - cur) > 0.01) M.duckPour.gain.setTargetAtTime(target, t, target < cur ? tauA : tauR);
+      if (M.sfx1Fade) M.sfx1Fade.gain.setTargetAtTime(rate > 0.02 ? 0.5 : 1, t, 0.2);
+    }
   };
 
   function env(g, t0, a, peak, dur) {
@@ -141,6 +151,8 @@
   A.penta = PENTA;
 
   A.chime = function (level) {
+    // Lyria 追加音源: 完成チャイム時は BGM を一段下げる（虹は sfx1 側でも下げる）
+    if (M.ready) { if (level >= 2) evDuck(0.22, 0.04, 7.2, 1.8); else evDuck(0.45, 0.04, 1.0, 1.0); }
     // level: 0=ふつう 1=キラキラ 2=にじ
     const seqs = [
       [0, 2, 5],
@@ -223,6 +235,7 @@
   };
   A.moo = function () {
     if (!A.ctx) return;
+    if (M.ready) evDuck(0.50, 0.08, 1.2, 0.9);
     const c = A.ctx;
     const t0 = c.currentTime;
     const f = c.createBiquadFilter();
@@ -258,4 +271,105 @@
   A.pop = function () {
     A.tone(700, 0.1, { to: 1400, vol: 0.08, type: 'triangle' });
   };
+
+  // ================= Lyria 4 追加音源（DESIGN_q01） =================
+  // 既存バス（A.master → comp）には触れず、専用バス musicBus から destination へ並列接続する。
+  const M = { ready: false, night: false, ev: [], buf: {}, sfx1Until: -1e9, sfx2Cool: 0 };
+  function mgain(v) { const g = A.ctx.createGain(); g.gain.value = v; return g; }
+  function initMusic() {
+    if (M.ready || !A.ctx) return;
+    M.ready = true;
+    const c = A.ctx;
+    M.bus = mgain(1.0); M.bus.connect(c.destination);
+    M.evGain = mgain(1.0); M.evGain.connect(M.bus);
+    M.duckPour = mgain(1.0); M.duckPour.connect(M.evGain);
+    M.xDay = mgain(1.0); M.xDay.connect(M.duckPour);
+    M.xNight = mgain(0.0); M.xNight.connect(M.duckPour);
+    M.bgmFade = mgain(0.0); M.bgmFade.connect(M.xDay);
+    M.sceneFade = mgain(0.12); M.sceneFade.connect(M.xNight);
+    M.sfx1Gain = mgain(0.18); M.sfx1Gain.connect(M.bus);
+    M.sfx2Gain = mgain(0.16); M.sfx2Gain.connect(M.bus);
+    const files = { bgm: 'audio/q01_bgm.mp3', scene: 'audio/q01_scene.mp3', sfx1: 'audio/q01_sfx1.mp3', sfx2: 'audio/q01_sfx2.mp3' };
+    for (const k in files) {
+      fetch(files[k]).then((r) => r.arrayBuffer()).then((ab) => c.decodeAudioData(ab)).then((buf) => {
+        M.buf[k] = buf;
+        if (k === 'bgm') startBgm();
+        if (k === 'scene' && M.night) startScene();
+      }).catch(() => {});
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (M.bus) M.bus.gain.setTargetAtTime(document.hidden ? 0 : 1, c.currentTime, 0.05);
+    });
+  }
+  function startBgm() {
+    if (M.bgmSrc || !M.buf.bgm) return;
+    const s = A.ctx.createBufferSource();
+    s.buffer = M.buf.bgm; s.loop = true; s.connect(M.bgmFade); s.start();
+    M.bgmSrc = s;
+    M.bgmFade.gain.setTargetAtTime(0.11, A.ctx.currentTime, 0.6); // 約1.8秒で立ち上がり
+  }
+  function startScene() {
+    if (!M.buf.scene) return;
+    if (M.sceneSrc) { try { M.sceneSrc.stop(); } catch (e) {} M.sceneSrc = null; }
+    const s = A.ctx.createBufferSource();
+    s.buffer = M.buf.scene; s.loop = true; s.connect(M.sceneFade); s.start();
+    M.sceneSrc = s;
+  }
+  // イベントダッキング（attack/hold/release は秒、内部で時定数へ換算）。複数要因は最小倍率を採用。
+  function evDuck(val, att, hold, rel) {
+    if (!M.ready) return;
+    M.ev.push({ val, until: A.ctx.currentTime + hold, rel, att });
+    applyEvDuck();
+    setTimeout(applyEvDuck, (hold + rel * 4 + 0.1) * 1000);
+  }
+  function applyEvDuck() {
+    if (!M.evGain) return;
+    const now = A.ctx.currentTime;
+    M.ev = M.ev.filter((e) => now < e.until + e.rel * 4);
+    let target = 1, tau = 0.33;
+    for (const e of M.ev) if (now < e.until && e.val < target) { target = e.val; tau = Math.max(0.01, e.att / 3); }
+    if (target === 1) { let rel = 1.0; for (const e of M.ev) rel = Math.max(rel, e.rel); tau = rel / 3; }
+    M.evGain.gain.setTargetAtTime(target, now, tau);
+  }
+  A.updateDayNight = function (lampOn) {
+    if (!M.ready) return;
+    const now = A.ctx.currentTime;
+    if (!M.night && lampOn >= 0.55) {
+      M.night = true;
+      M.xDay.gain.setTargetAtTime(0, now, 1.0);
+      M.xNight.gain.setTargetAtTime(1, now, 1.0);
+      startScene(); // 夜に入るたび先頭から
+    } else if (M.night && lampOn <= 0.45) {
+      M.night = false;
+      M.xDay.gain.setTargetAtTime(1, now, 1.0);
+      M.xNight.gain.setTargetAtTime(0, now, 1.0);
+      if (M.sceneSrc) { const s = M.sceneSrc; M.sceneSrc = null; try { s.stop(now + 3.5); } catch (e) {} }
+    }
+  };
+  A.playSfx1 = function () {
+    if (!M.ready || !M.buf.sfx1) return;
+    const c = A.ctx, now = c.currentTime;
+    if (M.sfx1Src && M.sfx1Fade) { // 再生中なら前のソースを 0.2秒で引っ込めて張り替え
+      const og = M.sfx1Fade, os = M.sfx1Src;
+      og.gain.cancelScheduledValues(now);
+      og.gain.setTargetAtTime(0, now, 0.07);
+      try { os.stop(now + 0.3); } catch (e) {}
+    }
+    const fg = mgain(1); fg.connect(M.sfx1Gain);
+    const s = c.createBufferSource(); s.buffer = M.buf.sfx1; s.connect(fg);
+    s.start(now + 0.45);
+    M.sfx1Src = s; M.sfx1Fade = fg; M.sfx1Until = now + 0.45 + 8.75;
+    evDuck(0.22, 0.04, 7.2, 1.8);
+  };
+  A.playSfx2 = function () {
+    if (!M.ready || !M.buf.sfx2) return;
+    const c = A.ctx, now = c.currentTime;
+    if (now < M.sfx2Cool) return;              // 6秒クールダウン
+    if (now < M.sfx1Until) return;             // 虹ご褒美 sfx1 を優先
+    M.sfx2Cool = now + 6.0;
+    const s = c.createBufferSource(); s.buffer = M.buf.sfx2; s.connect(M.sfx2Gain);
+    s.start(now + 0.95);                        // purr を先に聴かせてから
+    evDuck(0.32, 0.08, 4.0, 1.5);
+  };
+  A._music = M; // 検証用
 })();
