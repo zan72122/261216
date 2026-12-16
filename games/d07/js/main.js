@@ -123,7 +123,9 @@
       }
     }
     beach.update(dt);
-    Snd.waves(beach.landEvt, beach.swashAct, dt);
+    Snd.waves(beach.landEvt, beach.swashAct, dt, beach.tideAt(beach.t));
+    Snd.setDrying(beach.isDryingPhase());
+    if (beach.afterBigWaveEvt) { beach.afterBigWaveEvt = false; Snd.islandChord(); }
     beach.landEvt = 0;
   }
 
