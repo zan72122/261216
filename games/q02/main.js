@@ -197,7 +197,7 @@ function updatePointerPours() {
   }
 }
 function handleEvents() {
-  for (const e of world.events) sound.event(e);
+  for (const e of world.events) sound.event(e, world);
   world.events.length = 0;
 }
 function tick(dtReal) {
@@ -208,6 +208,15 @@ function tick(dtReal) {
   if (steps >= 3) acc = 0;
   handleEvents();
   sound.update(world);
+  // Lyria 場面曲: 大きな砂山が育ったら一度だけ流す（0.5秒周期で判定）
+  if (touched && sound.musicReady && !sound.scenePlayed && world.frame % 30 === 0) {
+    let mx = 0;
+    for (let j = 8; j <= NZ - 25; j++) for (let i = 8; i <= NX - 9; i++) {
+      const v = world.H[j * NX + i] - world.B[j];
+      if (v > mx) mx = v;
+    }
+    if (mx >= 0.65 && !world.waves.some(wv => wv.big)) sound.playScene();
+  }
   updateHint();
   renderer.draw(world);
 }
