@@ -527,6 +527,7 @@ function heart(c, x, y, s) {
 
 // ---------------------------------------------------------------- audio (synthesized, no files)
 let AC = null, MG = null, NB = null;
+let COMP = null; // Lyria 追加音源用に comp への参照を保持（DESIGN_q04）
 function unlockAudio() {
   try {
     if (!AC) {
@@ -534,16 +535,113 @@ function unlockAudio() {
       if (!A) return;
       AC = new A();
       const comp = AC.createDynamicsCompressor();
+      COMP = comp;
       MG = AC.createGain(); MG.gain.value = 0.6;
       MG.connect(comp); comp.connect(AC.destination);
       NB = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
       const d = NB.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       const b = AC.createBufferSource(); b.buffer = AC.createBuffer(1, 1, 22050); b.connect(AC.destination); b.start(0);
+      initMusic();
     }
     if (AC.state === 'suspended') AC.resume();
   } catch (e) { /* no audio */ }
 }
+// ---------------------------------------------------------------- Lyria 4 追加音源（DESIGN_q04）
+// 既存の MG / sfx には触れず、追加バスを MG と並列に COMP へ合流させる。
+const MUS = { ready: false, buf: {}, ev: [], sfx1Start: -1e9, sceneOn: false };
+function mGain(v) { const g = AC.createGain(); g.gain.value = v; return g; }
+function initMusic() {
+  if (MUS.ready || !AC || !COMP) return;
+  MUS.ready = true;
+  MUS.duck = mGain(1); MUS.duck.connect(COMP);
+  MUS.slideGain = mGain(1); MUS.slideGain.connect(MUS.duck);
+  MUS.bgmGain = mGain(0); MUS.bgmGain.connect(MUS.slideGain);
+  MUS.sceneGain = mGain(0); MUS.sceneGain.connect(MUS.slideGain);
+  MUS.stinger = mGain(1); MUS.stinger.connect(COMP);
+  MUS.sfx1Gain = mGain(0.11); MUS.sfx1Gain.connect(MUS.stinger);
+  MUS.sfx2Gain = mGain(0.10); MUS.sfx2Gain.connect(MUS.stinger);
+  const files = { bgm: 'audio/q04_bgm.mp3', scene: 'audio/q04_scene.mp3', sfx1: 'audio/q04_sfx1.mp3', sfx2: 'audio/q04_sfx2.mp3' };
+  for (const k in files) {
+    fetch(files[k]).then(r => r.arrayBuffer()).then(ab => AC.decodeAudioData(ab)).then(buf => {
+      MUS.buf[k] = buf;
+      if (k === 'bgm') startBgmLoop();
+    }).catch(() => {});
+  }
+}
+function startBgmLoop() {
+  if (MUS.bgmSrc || !MUS.buf.bgm) return;
+  const s = AC.createBufferSource();
+  s.buffer = MUS.buf.bgm; s.loop = true; s.connect(MUS.bgmGain); s.start();
+  MUS.bgmSrc = s;
+}
+function musDuck(val, att, hold, rel) {
+  if (!MUS.ready) return;
+  MUS.ev.push({ val, until: AC.currentTime + hold, rel, att });
+  applyMusDuck();
+  setTimeout(applyMusDuck, (hold + rel * 4 + 0.1) * 1000);
+}
+function applyMusDuck() {
+  if (!MUS.duck) return;
+  const now = AC.currentTime;
+  MUS.ev = MUS.ev.filter(e => now < e.until + e.rel * 4);
+  let target = 1, tau = 0.23;
+  for (const e of MUS.ev) if (now < e.until && e.val < target) { target = e.val; tau = Math.max(0.01, e.att / 3); }
+  if (target === 1) { let rel = 0.7; for (const e of MUS.ev) rel = Math.max(rel, e.rel); tau = rel / 3; }
+  MUS.duck.gain.setTargetAtTime(target, now, tau);
+}
+function playSfx1() {
+  if (!MUS.ready || !MUS.buf.sfx1) return;
+  const now = AC.currentTime;
+  if (MUS.sfx2Src && MUS.sfx2Fade) { // 再生中の sfx2 は 0.2秒で引っ込めて本音を優先
+    const fg = MUS.sfx2Fade, os = MUS.sfx2Src;
+    fg.gain.cancelScheduledValues(now);
+    fg.gain.setTargetAtTime(0, now, 0.07);
+    try { os.stop(now + 0.3); } catch (e) {}
+    MUS.sfx2Src = null;
+  }
+  const s = AC.createBufferSource();
+  s.buffer = MUS.buf.sfx1; s.connect(MUS.sfx1Gain); s.start(now);
+  MUS.sfx1Src = s; MUS.sfx1Start = now;
+  musDuck(0.12, 0.05, 7.5, 1.4);
+}
+function playSfx2() {
+  if (!MUS.ready || !MUS.buf.sfx2) return;
+  const now = AC.currentTime;
+  if (now - MUS.sfx1Start < 5.0) return; // 雪だるま完成のご褒美を守る
+  musDuck(0.15, 0.04, 7.2, 1.2);
+  const fg = mGain(1); fg.connect(MUS.sfx2Gain);
+  const s = AC.createBufferSource();
+  s.buffer = MUS.buf.sfx2; s.connect(fg);
+  s.start(now + 0.35); // 既存 sfx.sun()（V）を先に聴かせ、C（I）へ解決
+  MUS.sfx2Src = s; MUS.sfx2Fade = fg;
+}
+function updateMusic() {
+  if (!MUS.ready) return;
+  const nightMix = sstep(0.28, 0.48, env.dark);
+  const t = AC.currentTime;
+  MUS.bgmGain.gain.setTargetAtTime(0.055 * (1 - nightMix), t, 0.1);
+  MUS.sceneGain.gain.setTargetAtTime(0.065 * nightMix, t, 0.1);
+  if (nightMix > 0.01 && !MUS.sceneOn && MUS.buf.scene) {
+    const s = AC.createBufferSource();
+    s.buffer = MUS.buf.scene; s.loop = true; s.connect(MUS.sceneGain); s.start();
+    MUS.sceneSrc = s; MUS.sceneOn = true;
+  } else if (nightMix <= 0.001 && MUS.sceneOn) {
+    try { MUS.sceneSrc.stop(); } catch (e) {}
+    MUS.sceneSrc = null; MUS.sceneOn = false;
+  }
+  let sliding = false;
+  for (const c of critters) {
+    const sp = c.grab ? Math.hypot(c.gvx, c.gvy) : c.speed;
+    if (sp > 120) { sliding = true; break; }
+  }
+  const target = sliding ? 0.65 : 1;
+  if (target !== MUS._slideT) {
+    MUS._slideT = target;
+    MUS.slideGain.gain.setTargetAtTime(target, t, sliding ? 0.027 : 0.15);
+  }
+}
+
 const lastS = {};
 function can(name, gap) { const n = performance.now() / 1000; if ((lastS[name] || 0) + gap > n) return false; lastS[name] = n; return true; }
 function tone(f, d, o) {
@@ -1202,13 +1300,14 @@ function arrive(r, x, y) {
   } else if (r.kind === 'star') {
     r.tree.star = T; r.tree.shake = 0.6;
     sfx.fanfare();
+    musDuck(0.25, 0.04, 1.2, 0.7);
     burstSpark(x, y, 26, '255,230,90', 320);
     addP({ t: 'ring', x, y, s: 40, life: 0.9, max: 0.9, col: '255,230,120' });
   } else if (r.kind === 'flag') {
     flags.push({ seg: r.seg, t: r.t, col: r.col, at: T });
     burstSpark(x, y, 12, '255,240,200', 220);
     sfx.chime(flags.length); sfx.jingle();
-    if (flags.length === GARLAND.length * FLAGS_PER) { rainbowT = T; burstConfetti(700, 260, 90); sfx.fanfare(); }
+    if (flags.length === GARLAND.length * FLAGS_PER) { rainbowT = T; burstConfetti(700, 260, 90); sfx.fanfare(); musDuck(0.25, 0.04, 1.2, 0.7); }
   } else {
     burstConfetti(x, y, 26);
     burstSpark(x, y, 16, r.col, 300);
@@ -1224,6 +1323,7 @@ function completeSnowman(sm) {
   burstSpark(sm.x, sm.y - 120 * sm.s, 30, '255,250,200', 380);
   addP({ t: 'ring', x: sm.x, y: sm.y - 110 * sm.s, s: 80, life: 1.1, max: 1.1, col: '255,255,255' });
   sfx.fanfare();
+  playSfx1();
   critters.forEach((c, i) => events.push({ t: T + 0.15 + i * 0.12, fn: () => { if (!c.grab) { c.hopV = 650; c.joy = 1; } } }));
   const nf = NEW_FRIENDS[prog.done - 1];
   if (nf && critters.length < 5) events.push({ t: T + 1.6, fn: () => spawnFriend(nf, sm) });
@@ -1887,6 +1987,7 @@ function release(g) {
 function sunTap() {
   boostT = 6; sunPop = 1;
   sfx.sun();
+  playSfx2();
   burstSpark(env.sunX, env.sunY, 22, '255,230,120', 380);
   addP({ t: 'ring', x: env.sunX, y: env.sunY, s: 70, life: 0.9, max: 0.9, col: '255,230,140' });
   for (const t of trails) for (let i = 0; i < 3 && t.pts.length; i++) { const p = pick(t.pts); addP({ t: 'spark', x: p.x, y: p.y, vx: 0, vy: -rand(20, 50), life: 1, max: 1, s: rand(4, 7), col: '255,255,220' }); }
@@ -1896,6 +1997,7 @@ function moonTap() {
   shooting.push({ x: fromX, y: rand(20, 90), vx: rand(-1, 1) < 0 ? -620 : 620, vy: 230, life: 1.4 });
   burstSpark(env.moonX, env.moonY, 14, '255,255,220', 260);
   sfx.sun();
+  musDuck(0.25, 0.04, 1.2, 0.7);
 }
 function tapSnowman(sm) {
   if (sm.doneT) { sm.tapT = T; sfx.chime(randi(0, 7)); sfx.hello(); burstSpark(sm.x, sm.y - 120 * sm.s, 14, '255,255,255', 260); }
@@ -2042,6 +2144,7 @@ function update(dt) {
   T += dt;
   dayT = (dayT + dt) % CYCLE;
   computeEnv();
+  updateMusic();
   if (boostT > 0) boostT -= dt;
   sunPop = Math.max(0, sunPop - dt * 1.5);
   for (const c of critters) updateCritter(c, dt);
